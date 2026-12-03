@@ -1,0 +1,5 @@
+{
+  "schema_version": "1.0",
+  "frameworks": ["asvs", "pci-dss", "iso27001"],
+  "mappings": {}
+}

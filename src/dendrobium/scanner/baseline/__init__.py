@@ -1,0 +1,1 @@
+"""Passive baseline WSTG checks."""

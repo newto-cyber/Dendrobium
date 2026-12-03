@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dendrobium"
+version = "0.1.0"
+description = "Automated web security and compliance scanner using OWASP WSTG, OWASP ZAP, and MITRE CWE."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+dendrobium = "dendrobium.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
