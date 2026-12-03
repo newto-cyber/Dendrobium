@@ -1,2 +1,127 @@
 # Dendrobium
-An automated web security and compliance scanner which translates technical vulnerabilities into compliance gaps and provides and overall compliance readiness score of the targetted web application.
+
+An automated web security and compliance scanner that translates technical vulnerabilities into compliance gaps and calculates an overall compliance readiness score for a target web application.
+
+## Architecture
+
+Dendrobium separates vulnerability testing from regulatory mapping using a three-layer pipeline:
+
+```text
+[1. Testing Engine (WSTG + ZAP)] ---> [2. Normalized Findings (CWE)] ---> [3. Compliance Mapper (ASVS / PCI-DSS / ISO 27001)]
+```
+
+1. **Testing Engine (OWASP WSTG + OWASP ZAP):**
+   - **Baseline Scan (`-b`):** Passive, lightweight checks mapped to `WSTG-INFO`, `WSTG-CONF`, and passive `WSTG-CRYP` (security headers, TLS configuration, cookie flags, exposed server banners).
+   - **Full Scan (`-f`):** Active testing via OWASP ZAP integration mapped to `WSTG-INPV`, `WSTG-ATHN`, and `WSTG-SESS`, combined with baseline checks.
+2. **Normalized Findings (CWE):**
+   - Every finding from native checks or ZAP alerts is normalized to a Common Weakness Enumeration (CWE) ID using a unified Finding JSON schema (`wstg_id`, `cwe_id`, `status`, `severity`, `evidence`, `remediation`).
+3. **Compliance Mapper (On-Demand):**
+   - Compliance scoring is optional and only executed when requested (`-c` / `--compliance`).
+   - Maps normalized CWE findings through a static lookup table (`mappings.json`) against:
+     - **OWASP ASVS** (Level 1 / Level 2)
+     - **PCI-DSS v4.0** (Requirements 4 and 6)
+     - **ISO/IEC 27001** (Annex A controls)
+
+## Project Structure
+
+- [`scans/`](https://github.com/newto-cyber/Dendrobium/tree/main/scans) — Saved scan JSON artifacts for historical compliance evaluation.
+- [`src/dendrobium/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium) — Core Python package and CLI entrypoint (`cli.py`).
+  - [`models/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/models) — Normalized schemas (`Finding`, `ScanMetadata`, `ScanArtifact`).
+  - [`scanner/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner) — Scan orchestration engine (`runner.py`).
+    - [`baseline/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner/baseline) — Passive WSTG checks (`headers.py`, `tls.py`, `cookies.py`).
+    - [`zap/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner/zap) — OWASP ZAP active client and CWE alert normalizer.
+  - [`compliance/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/compliance) — On-demand compliance readiness evaluator.
+    - [`data/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/compliance/data) — Static CWE-to-framework mapping dictionary (`mappings.json`).
+  - [`storage/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/storage) — Scan artifact persistence, `--latest` lookup, and `--history` listing.
+  - [`reporting/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/reporting) — Console (`-v`) output and JSON/Markdown file exporters (`-o`).
+- [`tests/`](https://github.com/newto-cyber/Dendrobium/tree/main/tests) — Unit test suite across CLI, scanner, normalizer, compliance, and storage layers.
+
+## CLI Usage
+
+Flags can be combined for single-command workflows or used independently to review saved scans.
+
+### Flags
+
+| Flag | Long Option | Description |
+| :--- | :--- | :--- |
+| `-b` | `--baseline` | Run passive baseline WSTG scan and save scan artifact. |
+| `-f` | `--full` | Run full active scan (OWASP ZAP + baseline) and save scan artifact. |
+| `-c` | `--compliance` | Calculate compliance readiness score. Combines with `-b`/`-f` or targets a saved scan. |
+| `-v` | `--verbose` | Print detailed evidence, headers, and remediation steps. |
+| `-o` | `--output <path>` | Export report to a file (JSON or Markdown). |
+| `-V` | `--version` | Show Dendrobium version. |
+| | `--framework <name>` | Scope compliance scoring (`all`, `asvs`, `pci-dss`, `iso27001`). Default: `all`. |
+| | `--latest` | Target the most recent saved scan when running `-c`. |
+| | `--history` | List previously saved scans (`scan_id`, timestamp, target, mode). |
+
+### Examples
+
+Run a scan without compliance scoring:
+
+```bash
+dendrobium -b https://example.com
+dendrobium -f https://example.com
+dendrobium -bv https://example.com
+```
+
+Run a new scan and immediately generate a compliance score:
+
+```bash
+dendrobium -bc https://example.com
+dendrobium -fc https://example.com
+dendrobium -fcv https://example.com --framework pci-dss
+```
+
+Review compliance against older saved scans:
+
+```bash
+dendrobium --history
+dendrobium -c 20261204-005800-a1b2c3
+dendrobium -c --latest
+dendrobium -cv 20261204-005800-a1b2c3 --framework asvs
+```
+
+## Scan Persistence Format
+
+Every `-b` or `-f` run persists a self-contained JSON scan artifact (e.g., `scans/<timestamp>_<scan_id>.json`) so historical scans can be re-evaluated at any time without re-scanning the target.
+
+```json
+{
+  "schema_version": "1.0",
+  "scan_metadata": {
+    "scan_id": "20261204-005800-a1b2c3",
+    "target": "https://example.com",
+    "scan_mode": "baseline",
+    "timestamp_utc": "2026-12-04T00:58:00Z",
+    "checks_executed": ["WSTG-CONF-07", "WSTG-CRYP-01", "WSTG-SESS-02"]
+  },
+  "findings": [
+    {
+      "wstg_id": "WSTG-CONF-07",
+      "cwe_id": "CWE-319",
+      "title": "Missing Strict-Transport-Security Header",
+      "status": "fail",
+      "severity": "medium",
+      "source": "native",
+      "evidence": "HSTS header absent on HTTPS response",
+      "remediation": "Add Strict-Transport-Security header with max-age >= 31536000"
+    }
+  ]
+}
+```
+
+Storing `checks_executed` alongside CWE-normalized `findings` ensures the compliance mapper distinguishes between passed, failed, and untested controls (such as active checks omitted during a baseline scan) and allows older scans to be scored against updated framework mappings.
+
+## MVP Scope (v1.0)
+
+- 10-15 high-signal, automatable WSTG checks across `WSTG-CONF`, `WSTG-CRYP`, `WSTG-SESS`, and `WSTG-INPV`.
+- Unified Finding JSON schema and local scan history storage.
+- Static `mappings.json` dictionary for weighted pass/fail readiness scoring across OWASP ASVS, PCI-DSS v4.0, and ISO/IEC 27001.
+
+## Tools & Standards
+
+- **Language & Runtime:** [Python](https://www.python.org/) CLI with JSON-based scan storage and compliance mapping (`mappings.json`).
+- **Active Scanning Engine:** [OWASP ZAP (Zed Attack Proxy)](https://www.zaproxy.org/) ([GitHub](https://github.com/zaproxy/zaproxy)) — used in Full Scan (`-f`) mode for automated vulnerability discovery and metadata/CWE ingestion.
+- **Testing Methodology:** [OWASP Web Security Testing Guide (WSTG)](https://owasp.org/www-project-web-security-testing-guide/) — provides the structured testing checklist for both passive baseline and active full scans.
+- **Weakness Normalization:** [MITRE CWE](https://cwe.mitre.org/) — normalizes scanner findings into standardized weakness IDs prior to compliance mapping.
+- **Compliance Frameworks:** [OWASP ASVS](https://owasp.org/www-project-application-security-verification-standard/), PCI-DSS v4.0, and ISO/IEC 27001.
