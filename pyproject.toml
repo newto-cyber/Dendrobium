@@ -11,8 +11,44 @@ license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = []
 
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.9.0",
+    "pre-commit>=4.0.0",
+]
+
 [project.scripts]
 dendrobium = "dendrobium.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+dendrobium = ["**/*.json"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # Pyflakes
+    "I",   # isort (deterministic import ordering to prevent merge conflicts)
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+]
+ignore = [
+    "E501", # line length enforced by formatter; avoids manual string-splitting conflicts
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["dendrobium"]
+force-sort-within-sections = true
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"

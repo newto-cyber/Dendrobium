@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Dendrobium upstream raw download cache (keep lockfile checksums)
+scripts/.cache/*
+!scripts/.cache/sources.lock.json
