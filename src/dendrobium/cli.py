@@ -1,9 +1,299 @@
 """CLI entrypoint and flag handling for Dendrobium."""
 
+from __future__ import annotations
 
-def main() -> int:
-    """Entrypoint for the dendrobium CLI."""
+import argparse
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+import sys
+from typing import Literal
+from urllib.parse import urlparse
+
+from dendrobium import __version__
+from dendrobium.reporting.console import (
+    print_banner,
+    print_error,
+    print_info,
+    print_verbose,
+)
+
+FrameworkChoice = Literal["all", "asvs", "pci-dss", "iso27001"]
+CommandMode = Literal["baseline", "full", "compliance", "history"]
+
+SUPPORTED_FRAMEWORKS: tuple[FrameworkChoice, ...] = (
+    "all",
+    "asvs",
+    "pci-dss",
+    "iso27001",
+)
+SUPPORTED_OUTPUT_EXTENSIONS: frozenset[str] = frozenset({".json", ".md", ".markdown"})
+
+
+class CLIValidationError(Exception):
+    """Raised when CLI flag combinations or arguments are invalid."""
+
+
+@dataclass(frozen=True)
+class CLIConfig:
+    """Validated CLI execution configuration."""
+
+    mode: CommandMode
+    target_url: str | None = None
+    scan_reference: str | None = None
+    use_latest: bool = False
+    run_compliance: bool = False
+    framework: FrameworkChoice = "all"
+    verbose: bool = False
+    output_path: Path | None = None
+
+
+class _DendrobiumArgumentParser(argparse.ArgumentParser):
+    """Custom ArgumentParser raising CLIValidationError instead of calling sys.exit on error."""
+
+    def error(self, message: str) -> None:
+        raise CLIValidationError(message)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Construct the Dendrobium CLI argument parser."""
+    parser = _DendrobiumArgumentParser(
+        prog="dendrobium",
+        description=(
+            "Automated web security and compliance scanner using OWASP WSTG, "
+            "OWASP ZAP, and MITRE CWE."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  dendrobium -b https://example.com\n"
+            "  dendrobium -bc https://example.com\n"
+            "  dendrobium -fcv https://example.com --framework pci-dss\n"
+            "  dendrobium --history\n"
+            "  dendrobium -c 20261204-005800-a1b2c3\n"
+            "  dendrobium -c --latest"
+        ),
+    )
+
+    parser.add_argument(
+        "target",
+        nargs="?",
+        metavar="TARGET",
+        help="Target URL for -b/-f scans, or saved scan_id/file path for standalone -c.",
+    )
+    parser.add_argument(
+        "-b",
+        "--baseline",
+        action="store_true",
+        help="Run passive baseline WSTG scan and save scan artifact.",
+    )
+    parser.add_argument(
+        "-f",
+        "--full",
+        action="store_true",
+        help="Run full active scan (OWASP ZAP + baseline) and save scan artifact.",
+    )
+    parser.add_argument(
+        "-c",
+        "--compliance",
+        action="store_true",
+        help="Calculate compliance readiness score (with -b/-f or on a saved scan).",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Print detailed evidence, headers, and remediation steps.",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        metavar="PATH",
+        help="Export report to a file (.json or .md).",
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="store_true",
+        help="Show Dendrobium version and exit.",
+    )
+    parser.add_argument(
+        "--framework",
+        choices=SUPPORTED_FRAMEWORKS,
+        default=None,
+        help="Scope compliance scoring (all, asvs, pci-dss, iso27001). Default: all.",
+    )
+    parser.add_argument(
+        "--latest",
+        action="store_true",
+        help="Target the most recent saved scan when running standalone -c.",
+    )
+    parser.add_argument(
+        "--history",
+        action="store_true",
+        help="List previously saved scans (scan_id, timestamp, target, mode).",
+    )
+
+    return parser
+
+
+def _is_valid_http_url(value: str) -> bool:
+    """Return True if value is an http:// or https:// URL with a network host."""
+    parsed = urlparse(value)
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
+def validate_args(ns: argparse.Namespace) -> CLIConfig:
+    """Validate parsed CLI namespace and return a strongly typed CLIConfig."""
+    if ns.history:
+        if any(
+            (
+                ns.baseline,
+                ns.full,
+                ns.compliance,
+                ns.latest,
+                ns.framework is not None,
+                ns.output is not None,
+                ns.target is not None,
+            )
+        ):
+            raise CLIValidationError(
+                "--history cannot be combined with scan, compliance, or output flags."
+            )
+        return CLIConfig(mode="history", verbose=ns.verbose)
+
+    if ns.baseline and ns.full:
+        raise CLIValidationError(
+            "Cannot combine --baseline (-b) and --full (-f); choose one scan mode."
+        )
+
+    if ns.framework is not None and not ns.compliance:
+        raise CLIValidationError("--framework requires --compliance (-c) to be enabled.")
+
+    output_path: Path | None = None
+    if ns.output is not None:
+        output_path = Path(ns.output)
+        if output_path.suffix.lower() not in SUPPORTED_OUTPUT_EXTENSIONS:
+            raise CLIValidationError(
+                "Output file (-o) must use a .json, .md, or .markdown extension."
+            )
+
+    framework: FrameworkChoice = ns.framework if ns.framework is not None else "all"
+
+    # Mode 1 & 2: New scan (-b or -f), optionally paired with -c
+    if ns.baseline or ns.full:
+        if ns.latest:
+            raise CLIValidationError(
+                "--latest can only be used with standalone --compliance (-c), not with -b or -f."
+            )
+        if not ns.target:
+            flag_label = "--baseline (-b)" if ns.baseline else "--full (-f)"
+            raise CLIValidationError(
+                f"{flag_label} requires a target URL (e.g., https://example.com)."
+            )
+        if not _is_valid_http_url(ns.target):
+            raise CLIValidationError(
+                f"Invalid target URL '{ns.target}': must start with http:// or https://."
+            )
+        scan_mode: CommandMode = "baseline" if ns.baseline else "full"
+        return CLIConfig(
+            mode=scan_mode,
+            target_url=ns.target,
+            run_compliance=ns.compliance,
+            framework=framework,
+            verbose=ns.verbose,
+            output_path=output_path,
+        )
+
+    # Mode 3: Standalone compliance evaluation on a saved scan (-c)
+    if ns.compliance:
+        if ns.latest and ns.target is not None:
+            raise CLIValidationError(
+                "Specify either a <scan_id> or --latest with --compliance (-c), not both."
+            )
+        if not ns.latest and ns.target is None:
+            raise CLIValidationError(
+                "Standalone --compliance (-c) requires a saved <scan_id> or --latest."
+            )
+        return CLIConfig(
+            mode="compliance",
+            scan_reference=ns.target,
+            use_latest=ns.latest,
+            run_compliance=True,
+            framework=framework,
+            verbose=ns.verbose,
+            output_path=output_path,
+        )
+
+    raise CLIValidationError(
+        "No action specified. Use -b (baseline), -f (full), -c (compliance), or --history."
+    )
+
+
+def dispatch(config: CLIConfig) -> int:
+    """Execute the validated CLI command configuration."""
+    if config.mode == "history":
+        print_info("Listing saved scans from local scan history...")
+        print_verbose("Storage lookup path: scans/", config.verbose)
+        return 0
+
+    if config.mode in ("baseline", "full"):
+        mode_label = (
+            "Baseline passive WSTG scan"
+            if config.mode == "baseline"
+            else "Full active scan (OWASP ZAP + baseline)"
+        )
+        print_info(f"Starting {mode_label} against {config.target_url}")
+        print_verbose(
+            f"Verbose output enabled; scan mode={config.mode}",
+            config.verbose,
+        )
+        if config.run_compliance:
+            print_info(f"Compliance evaluation queued post-scan (framework: {config.framework})")
+        if config.output_path is not None:
+            print_info(f"Report export destination: {config.output_path}")
+        return 0
+
+    if config.mode == "compliance":
+        source_desc = (
+            "most recent saved scan (--latest)"
+            if config.use_latest
+            else f"saved scan '{config.scan_reference}'"
+        )
+        print_info(
+            f"Evaluating compliance readiness on {source_desc} (framework: {config.framework})"
+        )
+        print_verbose("Verbose compliance gap breakdown enabled", config.verbose)
+        if config.output_path is not None:
+            print_info(f"Report export destination: {config.output_path}")
+        return 0
+
     return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Entrypoint for the dendrobium CLI."""
+    args_list = list(sys.argv[1:] if argv is None else argv)
+
+    print_banner()
+
+    parser = build_parser()
+    if not args_list:
+        parser.print_help()
+        return 0
+
+    try:
+        parsed = parser.parse_args(args_list)
+        if parsed.version:
+            print(f"dendrobium {__version__}")
+            return 0
+        config = validate_args(parsed)
+    except CLIValidationError as exc:
+        print_error(str(exc))
+        print_info("Run 'dendrobium --help' for usage examples.")
+        return 2
+
+    return dispatch(config)
 
 
 if __name__ == "__main__":
