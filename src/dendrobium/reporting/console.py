@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Sequence
+from pathlib import Path
 import sys
 from typing import TextIO
 
 from dendrobium import __version__
+from dendrobium.models.scan import Finding, ScanArtifact
+from dendrobium.storage.store import ScanSummary
 
 BANNER = "█▀▄ █▀▀ █▄░█ █▀▄ █▀█ █▀█ █▄▄ █ █░█ █▀▄▀█\n█▄▀ ██▄ █░▀█ █▄▀ █▀▄ █▄█ █▄█ █ █▄█ █░▀░█"
+
+_SEVERITY_RANK: dict[str, int] = {
+    "critical": 0,
+    "high": 1,
+    "medium": 2,
+    "low": 3,
+    "info": 4,
+}
 
 
 def _ensure_utf8(stream: TextIO) -> None:
@@ -45,3 +58,92 @@ def print_error(message: str, stream: TextIO | None = None) -> None:
     """Print an error message to stderr."""
     err = stream if stream is not None else sys.stderr
     print(f"[!] Error: {message}", file=err)
+
+
+def _format_finding_line(finding: Finding, *, tag: str) -> str:
+    label = finding.check_id or finding.wstg_id
+    return f"  [{tag:<8}] {label} ({finding.wstg_id} | {finding.cwe_id}) - {finding.title}"
+
+
+def print_scan_summary(
+    artifact: ScanArtifact,
+    saved_path: Path,
+    *,
+    verbose: bool = False,
+    stream: TextIO | None = None,
+) -> None:
+    """Render a scan summary and findings list to the terminal."""
+    out = stream if stream is not None else sys.stdout
+    meta = artifact.scan_metadata
+
+    failed = sorted(
+        (f for f in artifact.findings if f.status == "fail"),
+        key=lambda f: (_SEVERITY_RANK.get(f.severity, 99), f.wstg_id),
+    )
+    passed = [f for f in artifact.findings if f.status == "pass"]
+    not_applicable = [f for f in artifact.findings if f.status == "not_applicable"]
+    sev_counts = Counter(f.severity for f in failed)
+
+    print("", file=out)
+    print(f"Scan Summary ({meta.scan_id})", file=out)
+    print("-" * 72, file=out)
+    print(f"  Target         : {meta.target}", file=out)
+    print(f"  Mode           : {meta.scan_mode}", file=out)
+    print(f"  Timestamp (UTC): {meta.timestamp_utc}", file=out)
+    print(f"  Saved Artifact : {saved_path}", file=out)
+    print(
+        f"  Results        : {len(failed)} failed "
+        f"(critical={sev_counts['critical']}, high={sev_counts['high']}, "
+        f"medium={sev_counts['medium']}, low={sev_counts['low']}) | "
+        f"{len(passed)} passed | {len(not_applicable)} n/a",
+        file=out,
+    )
+    print("-" * 72, file=out)
+
+    if failed:
+        print("Failed Controls:", file=out)
+        for item in failed:
+            print(_format_finding_line(item, tag=item.severity.upper()), file=out)
+            if verbose:
+                print(f"             Evidence   : {item.evidence}", file=out)
+                print(f"             Remediation: {item.remediation}", file=out)
+    else:
+        print("  No failing controls detected.", file=out)
+
+    if verbose and (passed or not_applicable):
+        print("", file=out)
+        print("Passed & Not-Applicable Controls:", file=out)
+        for item in passed:
+            print(_format_finding_line(item, tag="PASS"), file=out)
+            print(f"             Evidence   : {item.evidence}", file=out)
+        for item in not_applicable:
+            print(_format_finding_line(item, tag="N/A"), file=out)
+            print(f"             Reason     : {item.evidence}", file=out)
+    print("", file=out)
+
+
+def print_history(
+    summaries: Sequence[ScanSummary],
+    *,
+    verbose: bool = False,
+    stream: TextIO | None = None,
+) -> None:
+    """Render the saved scan history table to the terminal."""
+    out = stream if stream is not None else sys.stdout
+    if not summaries:
+        print_info("No saved scans found in 'scans/'.", stream=out)
+        return
+
+    print("", file=out)
+    header = f"{'SCAN ID':<24} {'TIMESTAMP (UTC)':<22} {'MODE':<10} {'FAIL':>4} {'PASS':>4}  TARGET"
+    print(header, file=out)
+    print("-" * max(len(header) + 16, 80), file=out)
+    for item in summaries:
+        print(
+            f"{item.scan_id:<24} {item.timestamp_utc:<22} {item.scan_mode:<10} "
+            f"{item.fail_count:>4} {item.pass_count:>4}  {item.target}",
+            file=out,
+        )
+        if verbose:
+            print(f"  path: {item.path}", file=out)
+    print("", file=out)

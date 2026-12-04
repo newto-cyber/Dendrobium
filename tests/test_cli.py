@@ -5,20 +5,43 @@ from __future__ import annotations
 from contextlib import redirect_stderr, redirect_stdout
 import io
 from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from dendrobium import __version__
 from dendrobium.cli import build_parser, main, validate_args
+from dendrobium.models import ScanArtifact, ScanMetadata, load_catalog
 from dendrobium.reporting.console import BANNER
+from dendrobium.scanner.baseline.probe import ScanConnectionError
+from dendrobium.storage.store import ScanStore
 
 
 class TestCLI(unittest.TestCase):
-    def _run_cli(self, argv: list[str]) -> tuple[int, str, str]:
+    def _run_cli(self, argv: list[str], *, store: ScanStore | None = None) -> tuple[int, str, str]:
         out = io.StringIO()
         err = io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = main(argv)
+            code = main(argv, store=store)
         return code, out.getvalue(), err.getvalue()
+
+    def _sample_artifact(self, scan_id: str = "20261204-005800-a1b2c3") -> ScanArtifact:
+        cat = load_catalog()
+        finding = cat.create_finding(
+            "CONF-HSTS",
+            status="fail",
+            evidence="Strict-Transport-Security header missing on HTTPS response",
+        )
+        return ScanArtifact(
+            scan_metadata=ScanMetadata(
+                scan_id=scan_id,
+                target="https://example.com",
+                scan_mode="baseline",
+                timestamp_utc="2026-12-04T00:58:00Z",
+                checks_executed=cat.get_wstg_ids_for_mode("baseline"),
+            ),
+            findings=[finding],
+        )
 
     def test_no_args_prints_banner_and_help(self) -> None:
         code, out, err = self._run_cli([])
@@ -83,17 +106,63 @@ class TestCLI(unittest.TestCase):
         self.assertTrue(cfg.verbose)
         self.assertEqual(cfg.framework, "asvs")
 
-    def test_standalone_compliance_latest(self) -> None:
-        code, out, err = self._run_cli(["-c", "--latest"])
-        self.assertEqual(code, 0)
-        self.assertEqual(err, "")
-        self.assertIn("most recent saved scan (--latest)", out)
+    def test_baseline_execution_saves_artifact_and_exports_markdown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ScanStore(Path(tmp) / "scans")
+            md_path = Path(tmp) / "out.md"
+            sample = self._sample_artifact()
+            with patch("dendrobium.cli.run_baseline_scan", return_value=sample):
+                code, out, err = self._run_cli(
+                    ["-bv", "https://example.com", "-o", str(md_path)],
+                    store=store,
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(err, "")
+            self.assertIn("Scan Summary (20261204-005800-a1b2c3)", out)
+            self.assertIn("CONF-HSTS", out)
+            self.assertTrue(md_path.is_file())
+            self.assertEqual(len(store.list_scans()), 1)
 
-    def test_history_mode(self) -> None:
-        code, out, err = self._run_cli(["--history"])
-        self.assertEqual(code, 0)
-        self.assertEqual(err, "")
-        self.assertIn("Listing saved scans", out)
+    def test_baseline_connection_error_returns_exit_code_1(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ScanStore(Path(tmp) / "scans")
+            with patch(
+                "dendrobium.cli.run_baseline_scan",
+                side_effect=ScanConnectionError("DNS lookup failed"),
+            ):
+                code, _, err = self._run_cli(["-b", "https://example.com"], store=store)
+            self.assertEqual(code, 1)
+            self.assertIn("DNS lookup failed", err)
+
+    def test_standalone_compliance_latest_loads_saved_scan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ScanStore(Path(tmp) / "scans")
+            store.save(self._sample_artifact())
+            code, out, err = self._run_cli(["-cv", "--latest"], store=store)
+            self.assertEqual(code, 0)
+            self.assertEqual(err, "")
+            self.assertIn("most recent saved scan (--latest)", out)
+            self.assertIn("Loaded scan '20261204-005800-a1b2c3'", out)
+
+    def test_standalone_compliance_missing_scan_returns_exit_code_1(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ScanStore(Path(tmp) / "scans")
+            code, _, err = self._run_cli(["-c", "--latest"], store=store)
+            self.assertEqual(code, 1)
+            self.assertIn("No saved scans found", err)
+
+    def test_history_mode_empty_and_populated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ScanStore(Path(tmp) / "scans")
+            code_empty, out_empty, _ = self._run_cli(["--history"], store=store)
+            self.assertEqual(code_empty, 0)
+            self.assertIn("No saved scans found", out_empty)
+
+            store.save(self._sample_artifact())
+            code_pop, out_pop, _ = self._run_cli(["--history"], store=store)
+            self.assertEqual(code_pop, 0)
+            self.assertIn("20261204-005800-a1b2c3", out_pop)
+            self.assertIn("https://example.com", out_pop)
 
     def test_rejects_baseline_and_full_combined(self) -> None:
         code, _, err = self._run_cli(["-bf", "https://example.com"])

@@ -14,9 +14,15 @@ from dendrobium import __version__
 from dendrobium.reporting.console import (
     print_banner,
     print_error,
+    print_history,
     print_info,
+    print_scan_summary,
     print_verbose,
 )
+from dendrobium.reporting.exporter import export_artifact
+from dendrobium.scanner.baseline.probe import ScanConnectionError
+from dendrobium.scanner.runner import run_baseline_scan
+from dendrobium.storage.store import ScanNotFoundError, ScanStore
 
 FrameworkChoice = Literal["all", "asvs", "pci-dss", "iso27001"]
 CommandMode = Literal["baseline", "full", "compliance", "history"]
@@ -230,24 +236,40 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
     )
 
 
-def dispatch(config: CLIConfig) -> int:
+def dispatch(config: CLIConfig, *, store: ScanStore | None = None) -> int:
     """Execute the validated CLI command configuration."""
+    active_store = store if store is not None else ScanStore()
+
     if config.mode == "history":
-        print_info("Listing saved scans from local scan history...")
-        print_verbose("Storage lookup path: scans/", config.verbose)
+        print_verbose(f"Storage lookup path: {active_store.scans_dir}", config.verbose)
+        summaries = active_store.list_scans()
+        print_history(summaries, verbose=config.verbose)
         return 0
 
-    if config.mode in ("baseline", "full"):
-        mode_label = (
-            "Baseline passive WSTG scan"
-            if config.mode == "baseline"
-            else "Full active scan (OWASP ZAP + baseline)"
-        )
-        print_info(f"Starting {mode_label} against {config.target_url}")
-        print_verbose(
-            f"Verbose output enabled; scan mode={config.mode}",
-            config.verbose,
-        )
+    if config.mode == "baseline":
+        assert config.target_url is not None
+        print_info(f"Starting Baseline passive WSTG scan against {config.target_url}")
+        print_verbose("Verbose output enabled; scan mode=baseline", config.verbose)
+        try:
+            artifact = run_baseline_scan(config.target_url)
+        except ScanConnectionError as exc:
+            print_error(str(exc))
+            return 1
+
+        saved_path = active_store.save(artifact)
+        print_scan_summary(artifact, saved_path, verbose=config.verbose)
+
+        if config.output_path is not None:
+            export_artifact(artifact, config.output_path)
+            print_info(f"Exported report to {config.output_path}")
+
+        if config.run_compliance:
+            print_info(f"Compliance evaluation queued post-scan (framework: {config.framework})")
+        return 0
+
+    if config.mode == "full":
+        print_info(f"Starting Full active scan (OWASP ZAP + baseline) against {config.target_url}")
+        print_verbose("Verbose output enabled; scan mode=full", config.verbose)
         if config.run_compliance:
             print_info(f"Compliance evaluation queued post-scan (framework: {config.framework})")
         if config.output_path is not None:
@@ -263,7 +285,15 @@ def dispatch(config: CLIConfig) -> int:
         print_info(
             f"Evaluating compliance readiness on {source_desc} (framework: {config.framework})"
         )
-        print_verbose("Verbose compliance gap breakdown enabled", config.verbose)
+        try:
+            artifact = active_store.load(config.scan_reference, latest=config.use_latest)
+        except ScanNotFoundError as exc:
+            print_error(str(exc))
+            return 1
+        print_verbose(
+            f"Loaded scan '{artifact.scan_metadata.scan_id}' ({artifact.scan_metadata.target})",
+            config.verbose,
+        )
         if config.output_path is not None:
             print_info(f"Report export destination: {config.output_path}")
         return 0
@@ -271,7 +301,7 @@ def dispatch(config: CLIConfig) -> int:
     return 0
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, store: ScanStore | None = None) -> int:
     """Entrypoint for the dendrobium CLI."""
     args_list = list(sys.argv[1:] if argv is None else argv)
 
@@ -293,7 +323,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print_info("Run 'dendrobium --help' for usage examples.")
         return 2
 
-    return dispatch(config)
+    return dispatch(config, store=store)
 
 
 if __name__ == "__main__":
