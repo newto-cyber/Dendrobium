@@ -1,0 +1,203 @@
+{
+  "_comment": "Curated native baseline checks. WSTG IDs are pinned to WSTG v4.2 (the version used in OWASP ZAP alert tags). zap_alert_ids lists equivalent ZAP plugin IDs so full scans can de-duplicate native and ZAP findings.",
+  "checks": [
+    {
+      "check_id": "INFO-SERVER-BANNER",
+      "module": "headers",
+      "wstg_id": "WSTG-INFO-02",
+      "cwe_id": "CWE-497",
+      "title": "Web Server Version Disclosure via Server Header",
+      "default_severity": "low",
+      "escalations": [],
+      "default_remediation": "Configure the web server or reverse proxy to suppress version tokens in the Server HTTP response header.",
+      "zap_alert_ids": ["10036"],
+      "extra_controls": {}
+    },
+    {
+      "check_id": "INFO-TECH-HEADER",
+      "module": "headers",
+      "wstg_id": "WSTG-INFO-08",
+      "cwe_id": "CWE-497",
+      "title": "Backend Framework Disclosure via HTTP Headers",
+      "default_severity": "low",
+      "escalations": [],
+      "default_remediation": "Remove X-Powered-By, X-AspNet-Version, X-AspNetMvc-Version, and X-Generator headers from application responses.",
+      "zap_alert_ids": ["10037", "10061"],
+      "extra_controls": {}
+    },
+    {
+      "check_id": "CONF-HSTS",
+      "module": "headers",
+      "wstg_id": "WSTG-CONF-07",
+      "cwe_id": "CWE-319",
+      "title": "Missing or Weak Strict-Transport-Security (HSTS) Header",
+      "default_severity": "medium",
+      "escalations": [],
+      "default_remediation": "Return Strict-Transport-Security: max-age=31536000; includeSubDomains on all HTTPS responses.",
+      "zap_alert_ids": ["10035"],
+      "extra_controls": {
+        "asvs": ["V14.4.5"]
+      }
+    },
+    {
+      "check_id": "CONF-CSP",
+      "module": "headers",
+      "wstg_id": "WSTG-CONF-02",
+      "cwe_id": "CWE-693",
+      "title": "Missing or Unsafe Content-Security-Policy (CSP)",
+      "default_severity": "medium",
+      "escalations": [],
+      "default_remediation": "Define a restrictive Content-Security-Policy header without unsafe-inline, unsafe-eval, or wildcard script sources.",
+      "zap_alert_ids": ["10038", "10055"],
+      "extra_controls": {
+        "asvs": ["V14.4.3"],
+        "pci_dss": ["6.4.3"]
+      }
+    },
+    {
+      "check_id": "CLNT-CLICKJACKING",
+      "module": "headers",
+      "wstg_id": "WSTG-CLNT-09",
+      "cwe_id": "CWE-1021",
+      "title": "Missing Anti-Clickjacking Protection",
+      "default_severity": "medium",
+      "escalations": [],
+      "default_remediation": "Set X-Frame-Options to DENY or SAMEORIGIN, or define a restrictive frame-ancestors directive in Content-Security-Policy.",
+      "zap_alert_ids": ["10020"],
+      "extra_controls": {}
+    },
+    {
+      "check_id": "CONF-MIME-SNIFF",
+      "module": "headers",
+      "wstg_id": "WSTG-CONF-02",
+      "cwe_id": "CWE-693",
+      "title": "Missing X-Content-Type-Options: nosniff Header",
+      "default_severity": "low",
+      "escalations": [],
+      "default_remediation": "Add X-Content-Type-Options: nosniff to all HTTP responses to prevent MIME-type sniffing.",
+      "zap_alert_ids": ["10021"],
+      "extra_controls": {
+        "asvs": ["V14.4.4"]
+      }
+    },
+    {
+      "check_id": "CONF-REFERRER-POLICY",
+      "module": "headers",
+      "wstg_id": "WSTG-CONF-02",
+      "cwe_id": "CWE-200",
+      "title": "Missing or Unsafe Referrer-Policy Header",
+      "default_severity": "low",
+      "escalations": [],
+      "default_remediation": "Set Referrer-Policy to strict-origin-when-cross-origin or no-referrer to prevent leaking sensitive URL paths.",
+      "zap_alert_ids": [],
+      "extra_controls": {
+        "asvs": ["V14.4.6"]
+      }
+    },
+    {
+      "check_id": "CLNT-CORS",
+      "module": "headers",
+      "wstg_id": "WSTG-CLNT-07",
+      "cwe_id": "CWE-942",
+      "title": "Overly Permissive Cross-Origin Resource Sharing (CORS) Policy",
+      "default_severity": "medium",
+      "escalations": [
+        {
+          "condition": "wildcard_origin_with_credentials",
+          "severity": "high"
+        },
+        {
+          "condition": "reflected_origin_with_credentials",
+          "severity": "high"
+        }
+      ],
+      "default_remediation": "Restrict Access-Control-Allow-Origin to an explicit allowlist of trusted origins and never combine wildcards or reflected origins with credentials.",
+      "zap_alert_ids": ["10098", "40040"],
+      "extra_controls": {}
+    },
+    {
+      "check_id": "CRYP-CLEARTEXT-HTTP",
+      "module": "tls",
+      "wstg_id": "WSTG-CRYP-03",
+      "cwe_id": "CWE-319",
+      "title": "Unencrypted HTTP Transport Without HTTPS Redirect",
+      "default_severity": "high",
+      "escalations": [],
+      "default_remediation": "Enforce HTTPS across all endpoints and configure permanent 301/308 redirects from HTTP to HTTPS.",
+      "zap_alert_ids": [],
+      "extra_controls": {}
+    },
+    {
+      "check_id": "CRYP-WEAK-TLS-PROTOCOL",
+      "module": "tls",
+      "wstg_id": "WSTG-CRYP-01",
+      "cwe_id": "CWE-326",
+      "title": "Deprecated TLS Protocol Version Supported",
+      "default_severity": "high",
+      "escalations": [],
+      "default_remediation": "Disable SSLv3, TLS 1.0, and TLS 1.1; support only TLS 1.2 and TLS 1.3.",
+      "zap_alert_ids": [],
+      "extra_controls": {}
+    },
+    {
+      "check_id": "CRYP-WEAK-CIPHER",
+      "module": "tls",
+      "wstg_id": "WSTG-CRYP-01",
+      "cwe_id": "CWE-327",
+      "title": "Weak or Broken TLS Cipher Suite Negotiated",
+      "default_severity": "high",
+      "escalations": [],
+      "default_remediation": "Disable RC4, 3DES, NULL, EXPORT, and anonymous cipher suites; prefer AEAD suites (AES-GCM, ChaCha20-Poly1305).",
+      "zap_alert_ids": [],
+      "extra_controls": {}
+    },
+    {
+      "check_id": "CRYP-CERT-VALIDATION",
+      "module": "tls",
+      "wstg_id": "WSTG-CRYP-01",
+      "cwe_id": "CWE-295",
+      "title": "Invalid, Expired, or Untrusted TLS Certificate",
+      "default_severity": "high",
+      "escalations": [],
+      "default_remediation": "Provision a valid certificate from a trusted CA matching the target hostname and automate renewal prior to expiration.",
+      "zap_alert_ids": [],
+      "extra_controls": {}
+    },
+    {
+      "check_id": "SESS-COOKIE-SECURE",
+      "module": "cookies",
+      "wstg_id": "WSTG-SESS-02",
+      "cwe_id": "CWE-614",
+      "title": "Cookie Set Without Secure Flag",
+      "default_severity": "medium",
+      "escalations": [],
+      "default_remediation": "Set the Secure attribute on all cookies so browsers only transmit them over encrypted HTTPS connections.",
+      "zap_alert_ids": ["10011"],
+      "extra_controls": {}
+    },
+    {
+      "check_id": "SESS-COOKIE-HTTPONLY",
+      "module": "cookies",
+      "wstg_id": "WSTG-SESS-02",
+      "cwe_id": "CWE-1004",
+      "title": "Cookie Set Without HttpOnly Flag",
+      "default_severity": "medium",
+      "escalations": [],
+      "default_remediation": "Set the HttpOnly attribute on session and authentication cookies to block client-side JavaScript access.",
+      "zap_alert_ids": ["10010"],
+      "extra_controls": {}
+    },
+    {
+      "check_id": "SESS-COOKIE-SAMESITE",
+      "module": "cookies",
+      "wstg_id": "WSTG-SESS-02",
+      "cwe_id": "CWE-1275",
+      "title": "Cookie Missing or Misconfigured SameSite Attribute",
+      "default_severity": "low",
+      "escalations": [],
+      "default_remediation": "Configure SameSite=Lax or SameSite=Strict on cookies, or ensure SameSite=None is paired with Secure.",
+      "zap_alert_ids": ["10054"],
+      "extra_controls": {}
+    }
+  ]
+}

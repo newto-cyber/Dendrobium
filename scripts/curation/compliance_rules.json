@@ -1,0 +1,85 @@
+{
+  "_comment": "Curated CWE-to-control rules for PCI-DSS and ISO/IEC 27001, which publish no open machine-readable CWE mappings. ASVS mappings come from the official OWASP ASVS 4.0.3 data and are not curated here. A rule matches a CWE if it is listed in cwe_ids, or descends (MITRE view 1000, ChildOf) from a cwe_roots entry and not from an exclude_roots entry.",
+  "scoring": {
+    "severity_weights": {
+      "critical": 10,
+      "high": 7,
+      "medium": 4,
+      "low": 1,
+      "info": 0
+    },
+    "inheritance_max_depth": 3
+  },
+  "frameworks": {
+    "pci_dss": {
+      "name": "PCI-DSS",
+      "version": "4.0.1",
+      "controls": {
+        "2.2.6": "System security parameters are configured to prevent misuse.",
+        "3.5.1": "PAN is rendered unreadable anywhere it is stored.",
+        "4.2.1": "Strong cryptography and valid certificates protect data during transmission over open, public networks.",
+        "6.2.4": "Software engineering techniques prevent or mitigate common software attacks and related vulnerabilities.",
+        "6.3.3": "System components are protected from known vulnerabilities by installing applicable security patches.",
+        "6.4.3": "Payment page scripts are authorized, integrity-assured, and inventoried.",
+        "7.2.1": "An access control model is defined and grants access based on need to know.",
+        "8.2.8": "Idle sessions require re-authentication after 15 minutes.",
+        "8.3.1": "User access is authenticated via at least one authentication factor.",
+        "8.3.2": "Strong cryptography renders authentication factors unreadable during transmission and storage.",
+        "8.3.4": "Invalid authentication attempts are limited.",
+        "8.3.6": "Passwords meet minimum length and complexity requirements.",
+        "10.2.1": "Audit logs are enabled and active for all system components."
+      },
+      "rules": [
+        {"control": "2.2.6", "cwe_ids": ["CWE-16", "CWE-2", "CWE-693", "CWE-942", "CWE-525", "CWE-548", "CWE-1021"], "cwe_roots": ["CWE-200"]},
+        {"control": "3.5.1", "cwe_ids": [], "cwe_roots": ["CWE-312"]},
+        {"control": "4.2.1", "cwe_ids": ["CWE-5", "CWE-757"], "cwe_roots": ["CWE-311", "CWE-326", "CWE-327", "CWE-295"], "exclude_roots": ["CWE-312"]},
+        {"control": "6.2.4", "cwe_ids": ["CWE-20", "CWE-113", "CWE-384", "CWE-614", "CWE-1004", "CWE-1275"], "cwe_roots": ["CWE-74", "CWE-22", "CWE-79", "CWE-352", "CWE-434", "CWE-502", "CWE-601", "CWE-611", "CWE-918", "CWE-284"]},
+        {"control": "6.3.3", "cwe_ids": ["CWE-937", "CWE-1035", "CWE-1104", "CWE-1395"], "cwe_roots": []},
+        {"control": "6.4.3", "cwe_ids": ["CWE-353", "CWE-494", "CWE-829", "CWE-830"], "cwe_roots": []},
+        {"control": "7.2.1", "cwe_ids": [], "cwe_roots": ["CWE-284"], "exclude_roots": ["CWE-287"]},
+        {"control": "8.2.8", "cwe_ids": ["CWE-613"], "cwe_roots": []},
+        {"control": "8.3.1", "cwe_ids": ["CWE-384"], "cwe_roots": ["CWE-287"]},
+        {"control": "8.3.2", "cwe_ids": ["CWE-319"], "cwe_roots": ["CWE-522"]},
+        {"control": "8.3.4", "cwe_ids": ["CWE-307"], "cwe_roots": []},
+        {"control": "8.3.6", "cwe_ids": ["CWE-521"], "cwe_roots": []},
+        {"control": "10.2.1", "cwe_ids": ["CWE-223", "CWE-778"], "cwe_roots": []}
+      ]
+    },
+    "iso27001": {
+      "name": "ISO/IEC 27001 Annex A",
+      "version": "2022",
+      "controls": {
+        "A.5.14": "Information transfer",
+        "A.5.15": "Access control",
+        "A.5.17": "Authentication information",
+        "A.8.3": "Information access restriction",
+        "A.8.4": "Access to source code",
+        "A.8.5": "Secure authentication",
+        "A.8.8": "Management of technical vulnerabilities",
+        "A.8.9": "Configuration management",
+        "A.8.12": "Data leakage prevention",
+        "A.8.15": "Logging",
+        "A.8.20": "Networks security",
+        "A.8.24": "Use of cryptography",
+        "A.8.26": "Application security requirements",
+        "A.8.28": "Secure coding"
+      },
+      "rules": [
+        {"control": "A.5.14", "cwe_ids": ["CWE-5", "CWE-319", "CWE-523", "CWE-614"], "cwe_roots": []},
+        {"control": "A.5.15", "cwe_ids": [], "cwe_roots": ["CWE-284"], "exclude_roots": ["CWE-287"]},
+        {"control": "A.5.17", "cwe_ids": ["CWE-259", "CWE-521", "CWE-798"], "cwe_roots": ["CWE-522"]},
+        {"control": "A.8.3", "cwe_ids": [], "cwe_roots": ["CWE-284", "CWE-22"], "exclude_roots": ["CWE-287"]},
+        {"control": "A.8.4", "cwe_ids": ["CWE-527", "CWE-538", "CWE-540", "CWE-615"], "cwe_roots": []},
+        {"control": "A.8.5", "cwe_ids": ["CWE-307", "CWE-384", "CWE-521", "CWE-613", "CWE-620", "CWE-640"], "cwe_roots": ["CWE-287"]},
+        {"control": "A.8.8", "cwe_ids": ["CWE-937", "CWE-1035", "CWE-1104", "CWE-1395"], "cwe_roots": []},
+        {"control": "A.8.9", "cwe_ids": ["CWE-2", "CWE-16", "CWE-209", "CWE-215", "CWE-497", "CWE-525", "CWE-527", "CWE-530", "CWE-538", "CWE-548", "CWE-693", "CWE-942", "CWE-1021"], "cwe_roots": []},
+        {"control": "A.8.12", "cwe_ids": ["CWE-359"], "cwe_roots": ["CWE-200", "CWE-312"]},
+        {"control": "A.8.15", "cwe_ids": ["CWE-117", "CWE-223", "CWE-532", "CWE-778"], "cwe_roots": []},
+        {"control": "A.8.20", "cwe_ids": ["CWE-300", "CWE-319"], "cwe_roots": []},
+        {"control": "A.8.24", "cwe_ids": ["CWE-319", "CWE-523", "CWE-757", "CWE-916"], "cwe_roots": ["CWE-311", "CWE-326", "CWE-327", "CWE-295", "CWE-330"]},
+        {"control": "A.8.26", "cwe_ids": ["CWE-352", "CWE-525", "CWE-614", "CWE-693", "CWE-942", "CWE-1004", "CWE-1021", "CWE-1275"], "cwe_roots": []},
+        {"control": "A.8.28", "cwe_ids": ["CWE-20", "CWE-113", "CWE-384", "CWE-829", "CWE-1004", "CWE-1275"], "cwe_roots": ["CWE-74", "CWE-22", "CWE-79", "CWE-352", "CWE-434", "CWE-502", "CWE-601", "CWE-611", "CWE-918"]}
+      ]
+    }
+  }
+}

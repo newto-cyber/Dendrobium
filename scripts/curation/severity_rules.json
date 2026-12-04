@@ -1,0 +1,18 @@
+{
+  "_comment": "Severity model. CWE carries no severity; severity comes from the native check or the runtime ZAP alert risk, with a critical promotion rule for remote-code-execution class weaknesses.",
+  "levels": ["info", "low", "medium", "high", "critical"],
+  "zap_risk_map": {
+    "Info": "info",
+    "Informational": "info",
+    "Low": "low",
+    "Medium": "medium",
+    "High": "high"
+  },
+  "critical_promotion": {
+    "description": "ZAP risk tops out at High. A High-risk alert whose CWE descends from one of these roots is promoted to critical when ZAP confidence is at least the minimum.",
+    "cwe_roots": ["CWE-77", "CWE-89", "CWE-94", "CWE-98", "CWE-502", "CWE-917", "CWE-918"],
+    "required_zap_risk": "High",
+    "min_confidence": "Medium",
+    "confidence_order": ["False Positive", "Low", "Medium", "High", "Confirmed"]
+  }
+}
