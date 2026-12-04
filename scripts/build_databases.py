@@ -27,20 +27,21 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from collections import Counter, deque
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 import hashlib
 import io
 import json
 import os
+from pathlib import Path
 import re
 import sys
+from typing import Any
 import urllib.request
-import zipfile
-from collections import Counter, deque
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any, Iterable
 from xml.etree import ElementTree
+import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 CURATION_DIR = ROOT / "scripts" / "curation"
@@ -91,8 +92,7 @@ def cwe_sort_key(cwe_id: str) -> int:
 
 def control_sort_key(control_id: str) -> list[tuple[int, Any]]:
     return [
-        (0, int(p)) if p.isdigit() else (1, p)
-        for p in re.split(r"[.\-]", control_id.lstrip("AV"))
+        (0, int(p)) if p.isdigit() else (1, p) for p in re.split(r"[.\-]", control_id.lstrip("AV"))
     ]
 
 
@@ -150,7 +150,9 @@ class SourceFetcher:
                 self.lock[name] = {"sha256": computed}
             return data
         if self.offline:
-            raise BuildError(f"--offline set but cached source '{name}' is missing; run without --offline")
+            raise BuildError(
+                f"--offline set but cached source '{name}' is missing; run without --offline"
+            )
         data, meta = producer()
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         cache_path.write_bytes(data)
@@ -167,7 +169,12 @@ class SourceFetcher:
         def produce() -> tuple[bytes, dict[str, Any]]:
             commit = self._github_commit(WSTG_REPO, WSTG_REF)
             url = self._raw_url(WSTG_REPO, commit, WSTG_PATH)
-            return self._http_get(url), {"url": url, "repo": WSTG_REPO, "ref": WSTG_REF, "commit": commit}
+            return self._http_get(url), {
+                "url": url,
+                "repo": WSTG_REPO,
+                "ref": WSTG_REF,
+                "commit": commit,
+            }
 
         return self.get("wstg_v4.2_checklist.json", produce)
 
@@ -175,7 +182,12 @@ class SourceFetcher:
         def produce() -> tuple[bytes, dict[str, Any]]:
             commit = self._github_commit(ASVS_REPO, ASVS_REF)
             url = self._raw_url(ASVS_REPO, commit, ASVS_PATH)
-            return self._http_get(url), {"url": url, "repo": ASVS_REPO, "ref": ASVS_REF, "commit": commit}
+            return self._http_get(url), {
+                "url": url,
+                "repo": ASVS_REPO,
+                "ref": ASVS_REF,
+                "commit": commit,
+            }
 
         return self.get("asvs_4.0.3_flat.json", produce)
 
@@ -189,20 +201,26 @@ class SourceFetcher:
         def produce() -> tuple[bytes, dict[str, Any]]:
             commit = self._github_commit(ZAP_REPO, ZAP_REF)
             tree = json.loads(
-                self._http_get(f"https://api.github.com/repos/{ZAP_REPO}/git/trees/{commit}?recursive=1")
+                self._http_get(
+                    f"https://api.github.com/repos/{ZAP_REPO}/git/trees/{commit}?recursive=1"
+                )
             )
             if tree.get("truncated"):
                 raise BuildError("GitHub tree listing for ZAP website was truncated")
             paths = sorted(
                 t["path"]
                 for t in tree["tree"]
-                if t["type"] == "blob" and t["path"].startswith(ZAP_ALERT_DIR) and t["path"].endswith(".md")
+                if t["type"] == "blob"
+                and t["path"].startswith(ZAP_ALERT_DIR)
+                and t["path"].endswith(".md")
             )
             if not paths:
                 raise BuildError("No ZAP alert documents found upstream")
 
             def fetch(path: str) -> dict[str, Any]:
-                text = self._http_get(self._raw_url(ZAP_REPO, commit, path)).decode("utf-8", "replace")
+                text = self._http_get(self._raw_url(ZAP_REPO, commit, path)).decode(
+                    "utf-8", "replace"
+                )
                 return {"path": path, "front_matter": parse_front_matter(text)}
 
             with ThreadPoolExecutor(max_workers=16) as pool:
@@ -292,10 +310,16 @@ def parse_asvs(raw: bytes) -> list[AsvsRequirement]:
     rows = json.loads(raw)["requirements"]
     reqs: list[AsvsRequirement] = []
     for row in rows:
-        levels = [lvl for lvl, col in ((1, "level1"), (2, "level2"), (3, "level3")) if str(row.get(col, "")).strip()]
+        levels = [
+            lvl
+            for lvl, col in ((1, "level1"), (2, "level2"), (3, "level3"))
+            if str(row.get(col, "")).strip()
+        ]
         if not levels:
             continue
-        cwes = [c for c in (cwe_key(tok) for tok in re.findall(r"\d+", str(row.get("cwe", "")))) if c]
+        cwes = [
+            c for c in (cwe_key(tok) for tok in re.findall(r"\d+", str(row.get("cwe", "")))) if c
+        ]
         desc = _MD_LINK_RE.sub(lambda m: m.group(1) or "", str(row["req_description"])).strip()
         reqs.append(
             AsvsRequirement(
@@ -340,7 +364,10 @@ def parse_cwe(zip_bytes: bytes) -> tuple[dict[str, CweEntry], dict[str, str]]:
         primary: list[str] = []
         secondary: list[str] = []
         for rel in weakness.iterfind(f"{prefix}Related_Weaknesses/{prefix}Related_Weakness", ns):
-            if rel.attrib.get("Nature") != "ChildOf" or rel.attrib.get("View_ID") != CWE_RESEARCH_VIEW:
+            if (
+                rel.attrib.get("Nature") != "ChildOf"
+                or rel.attrib.get("View_ID") != CWE_RESEARCH_VIEW
+            ):
                 continue
             target = f"CWE-{rel.attrib['CWE_ID']}"
             (primary if rel.attrib.get("Ordinal") == "Primary" else secondary).append(target)
@@ -353,7 +380,10 @@ def parse_cwe(zip_bytes: bytes) -> tuple[dict[str, CweEntry], dict[str, str]]:
             abstraction=weakness.attrib.get("Abstraction"),
             parents=parents,
         )
-    for cat_xpath in (f".//{prefix}Categories/{prefix}Category", f".//{prefix}Groupings/{prefix}Grouping"):
+    for cat_xpath in (
+        f".//{prefix}Categories/{prefix}Category",
+        f".//{prefix}Groupings/{prefix}Grouping",
+    ):
         for category in root.iterfind(cat_xpath, ns):
             cid = f"CWE-{category.attrib['ID']}"
             entries[cid] = CweEntry(
@@ -400,8 +430,10 @@ def parse_zap(raw: bytes, risk_map: dict[str, str]) -> tuple[list[ZapRule], str,
         if risk not in risk_map:
             raise BuildError(f"ZAP alert {alert_ref} has unknown risk '{risk}'")
         raw_tags = fm.get("alerttags", [])
-        tags = [str(t) for t in raw_tags if isinstance(t, str)] if isinstance(raw_tags, list) else []
-        wstg = sorted({"WSTG-" + t[len("WSTG-v42-"):] for t in tags if t.startswith("WSTG-v42-")})
+        tags = (
+            [str(t) for t in raw_tags if isinstance(t, str)] if isinstance(raw_tags, list) else []
+        )
+        wstg = sorted({"WSTG-" + t[len("WSTG-v42-") :] for t in tags if t.startswith("WSTG-v42-")})
         top10 = sorted({t for t in tags if t.startswith("OWASP_2021_")})
         rules.append(
             ZapRule(
@@ -455,7 +487,9 @@ class CweGraph:
         """Breadth-first ancestors (primary parent first) up to max_depth."""
         out: list[tuple[int, str]] = []
         seen = {cwe_id}
-        queue: deque[tuple[int, str]] = deque((1, p) for p in self.entries.get(cwe_id, CweEntry("", "", "", "", None)).parents)
+        queue: deque[tuple[int, str]] = deque(
+            (1, p) for p in self.entries.get(cwe_id, CweEntry("", "", "", "", None)).parents
+        )
         while queue:
             depth, node = queue.popleft()
             if node in seen or depth > max_depth:
@@ -511,14 +545,20 @@ def validate_native_checks(
         for plugin in chk.get("zap_alert_ids", []):
             matches = zap_by_plugin.get(plugin)
             if not matches:
-                report.errors.append(f"{cid}: ZAP alert ID {plugin} not found in ZAP alert metadata")
+                report.errors.append(
+                    f"{cid}: ZAP alert ID {plugin} not found in ZAP alert metadata"
+                )
                 continue
             zap_wstg = sorted({w for m in matches for w in m.wstg_ids})
             zap_cwe = sorted({m.cwe_id for m in matches})
             if zap_wstg and chk["wstg_id"] not in zap_wstg:
-                report.warnings.append(f"{cid}: WSTG {chk['wstg_id']} differs from ZAP {plugin} tags {zap_wstg}")
+                report.warnings.append(
+                    f"{cid}: WSTG {chk['wstg_id']} differs from ZAP {plugin} tags {zap_wstg}"
+                )
             if chk["cwe_id"] not in zap_cwe:
-                report.warnings.append(f"{cid}: CWE {chk['cwe_id']} differs from ZAP {plugin} CWE {zap_cwe}")
+                report.warnings.append(
+                    f"{cid}: CWE {chk['cwe_id']} differs from ZAP {plugin} CWE {zap_cwe}"
+                )
 
 
 def build_technical_db(
@@ -548,11 +588,15 @@ def build_technical_db(
     for rule in zap_rules:
         for w in rule.wstg_ids:
             if w not in wstg:
-                report.warnings.append(f"ZAP {rule.alert_ref}: tag {w} not in WSTG v4.2 checklist; ignored")
+                report.warnings.append(
+                    f"ZAP {rule.alert_ref}: tag {w} not in WSTG v4.2 checklist; ignored"
+                )
                 continue
             wstg_votes.setdefault(rule.cwe_id, Counter())[w] += 1
 
-    unknown_zap_cwes = sorted({r.cwe_id for r in zap_rules if r.cwe_id not in graph}, key=cwe_sort_key)
+    unknown_zap_cwes = sorted(
+        {r.cwe_id for r in zap_rules if r.cwe_id not in graph}, key=cwe_sort_key
+    )
     for cid in unknown_zap_cwes:
         report.warnings.append(f"ZAP references {cid}, which is absent from MITRE CWE")
 
@@ -564,7 +608,9 @@ def build_technical_db(
     seed_cwes.update(c for c in promo["cwe_roots"] if c in graph)
     for fw in compliance["frameworks"].values():
         for rule in fw["rules"]:
-            seed_cwes.update(c for c in rule.get("cwe_ids", []) + rule.get("cwe_roots", []) if c in graph)
+            seed_cwes.update(
+                c for c in rule.get("cwe_ids", []) + rule.get("cwe_roots", []) if c in graph
+            )
     included_cwes: set[str] = set(seed_cwes)
     for cid in seed_cwes:
         included_cwes.update(a for a in graph.ancestors(cid) if a in graph)
@@ -617,7 +663,11 @@ def build_technical_db(
             "wstg_ids": [w for w in rule.wstg_ids if w in wstg],
             "owasp_top10_2021": rule.owasp_top10_2021,
         }
-        if rule.cwe_id in graph and critical_eligible(rule.cwe_id) and rule.zap_risk == promo["required_zap_risk"]:
+        if (
+            rule.cwe_id in graph
+            and critical_eligible(rule.cwe_id)
+            and rule.zap_risk == promo["required_zap_risk"]
+        ):
             item["critical_eligible"] = True
         zap_out.append(item)
 
@@ -664,10 +714,16 @@ def build_mappings(
     for fw_key, fw in frameworks_cfg.items():
         for rule in fw["rules"]:
             if rule["control"] not in fw["controls"]:
-                report.errors.append(f"{fw_key}: rule references undefined control {rule['control']}")
-            for cid in rule.get("cwe_ids", []) + rule.get("cwe_roots", []) + rule.get("exclude_roots", []):
+                report.errors.append(
+                    f"{fw_key}: rule references undefined control {rule['control']}"
+                )
+            for cid in (
+                rule.get("cwe_ids", []) + rule.get("cwe_roots", []) + rule.get("exclude_roots", [])
+            ):
                 if cid not in graph:
-                    report.errors.append(f"{fw_key}: rule {rule['control']} references unknown {cid}")
+                    report.errors.append(
+                        f"{fw_key}: rule {rule['control']} references unknown {cid}"
+                    )
     # Direct ASVS mappings from official data.
     asvs_direct: dict[str, set[str]] = {}
     asvs_by_id = {r.req_id: r for r in asvs}
@@ -680,14 +736,20 @@ def build_mappings(
             if fw_key == "asvs":
                 for ctrl in controls:
                     if ctrl not in asvs_by_id:
-                        report.errors.append(f"{chk['check_id']}: extra ASVS control {ctrl} undefined")
+                        report.errors.append(
+                            f"{chk['check_id']}: extra ASVS control {ctrl} undefined"
+                        )
                 continue
             if fw_key not in frameworks_cfg:
-                report.errors.append(f"{chk['check_id']}: extra_controls references unknown framework {fw_key}")
+                report.errors.append(
+                    f"{chk['check_id']}: extra_controls references unknown framework {fw_key}"
+                )
                 continue
             for ctrl in controls:
                 if ctrl not in frameworks_cfg[fw_key]["controls"]:
-                    report.errors.append(f"{chk['check_id']}: extra control {ctrl} undefined in {fw_key}")
+                    report.errors.append(
+                        f"{chk['check_id']}: extra control {ctrl} undefined in {fw_key}"
+                    )
 
     def curated_direct(fw_key: str, cid: str) -> set[str]:
         out: set[str] = set()
@@ -745,7 +807,9 @@ def build_mappings(
             entry["provenance"] = provenance
             cwe_mappings[cid] = entry
         elif cid in {c["cwe_id"] for c in native}:
-            report.errors.append(f"Native check CWE {cid} has no compliance mapping in any framework")
+            report.errors.append(
+                f"Native check CWE {cid} has no compliance mapping in any framework"
+            )
 
     # Every native check must map to all three frameworks.
     for chk in native:
@@ -758,7 +822,8 @@ def build_mappings(
     report.stats["mapped_cwes"] = len(cwe_mappings)
     report.stats["coverage"] = dict(coverage)
     report.stats["zap_cwe_coverage"] = {
-        fw: f"{sum(1 for c in zap_cwes if fw in cwe_mappings.get(c, {}))}/{len(zap_cwes)}" for fw in fw_keys
+        fw: f"{sum(1 for c in zap_cwes if fw in cwe_mappings.get(c, {}))}/{len(zap_cwes)}"
+        for fw in fw_keys
     }
 
     for chk in native:
@@ -820,14 +885,22 @@ def build(fetcher: SourceFetcher) -> tuple[dict[str, Any], dict[str, Any], Build
     wstg = parse_wstg(fetcher.wstg_checklist())
     asvs = parse_asvs(fetcher.asvs_flat())
     entries, cwe_meta = parse_cwe(fetcher.cwe_zip())
-    zap_rules, zap_commit, zap_skipped = parse_zap(fetcher.zap_alerts(), severity_rules["zap_risk_map"])
+    zap_rules, zap_commit, zap_skipped = parse_zap(
+        fetcher.zap_alerts(), severity_rules["zap_risk_map"]
+    )
     graph = CweGraph(entries)
     report.stats["zap_alerts_without_cwe"] = len(zap_skipped)
 
     lock = fetcher.lock
     sources = {
-        "wstg": {"version": "4.2", "commit": lock.get("wstg_v4.2_checklist.json", {}).get("commit", "")},
-        "asvs": {"version": "4.0.3", "commit": lock.get("asvs_4.0.3_flat.json", {}).get("commit", "")},
+        "wstg": {
+            "version": "4.2",
+            "commit": lock.get("wstg_v4.2_checklist.json", {}).get("commit", ""),
+        },
+        "asvs": {
+            "version": "4.0.3",
+            "commit": lock.get("asvs_4.0.3_flat.json", {}).get("commit", ""),
+        },
         "mitre_cwe": {"version": cwe_meta["version"], "date": cwe_meta["date"]},
         "owasp_zap_alerts": {"commit": zap_commit},
         "curation": {
@@ -845,11 +918,17 @@ def build(fetcher: SourceFetcher) -> tuple[dict[str, Any], dict[str, Any], Build
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--refresh", action="store_true", help="Re-download all upstream sources.")
     mode.add_argument("--offline", action="store_true", help="Use cached sources only.")
-    parser.add_argument("--check", action="store_true", help="Fail if generated outputs differ from committed files.")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Fail if generated outputs differ from committed files.",
+    )
     args = parser.parse_args(argv)
 
     fetcher = SourceFetcher(refresh=args.refresh, offline=args.offline)
@@ -869,7 +948,11 @@ def main(argv: list[str] | None = None) -> int:
 
     outputs = {TECH_DB_OUT: dump_json(tech_db), MAPPINGS_OUT: dump_json(mappings)}
     if args.check:
-        stale = [p for p, text in outputs.items() if not p.exists() or p.read_text(encoding="utf-8") != text]
+        stale = [
+            p
+            for p, text in outputs.items()
+            if not p.exists() or p.read_text(encoding="utf-8") != text
+        ]
         for path in stale:
             print(f"[error] {path.relative_to(ROOT)} is out of date", file=sys.stderr)
         return 1 if stale else 0
