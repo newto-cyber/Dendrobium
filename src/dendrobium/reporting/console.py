@@ -83,6 +83,7 @@ def print_scan_summary(
     )
     passed = [f for f in artifact.findings if f.status == "pass"]
     not_applicable = [f for f in artifact.findings if f.status == "not_applicable"]
+    informational = [f for f in artifact.findings if f.status == "info"]
     sev_counts = Counter(f.severity for f in failed)
 
     print("", file=out)
@@ -92,11 +93,12 @@ def print_scan_summary(
     print(f"  Mode           : {meta.scan_mode}", file=out)
     print(f"  Timestamp (UTC): {meta.timestamp_utc}", file=out)
     print(f"  Saved Artifact : {saved_path}", file=out)
+    info_suffix = f" | {len(informational)} info" if informational else ""
     print(
         f"  Results        : {len(failed)} failed "
         f"(critical={sev_counts['critical']}, high={sev_counts['high']}, "
         f"medium={sev_counts['medium']}, low={sev_counts['low']}) | "
-        f"{len(passed)} passed | {len(not_applicable)} n/a",
+        f"{len(passed)} passed | {len(not_applicable)} n/a{info_suffix}",
         file=out,
     )
     print("-" * 72, file=out)
@@ -111,11 +113,14 @@ def print_scan_summary(
     else:
         print("  No failing controls detected.", file=out)
 
-    if verbose and (passed or not_applicable):
+    if verbose and (passed or not_applicable or informational):
         print("", file=out)
-        print("Passed & Not-Applicable Controls:", file=out)
+        print("Passed, Informational, & Not-Applicable Controls:", file=out)
         for item in passed:
             print(_format_finding_line(item, tag="PASS"), file=out)
+            print(f"             Evidence   : {item.evidence}", file=out)
+        for item in informational:
+            print(_format_finding_line(item, tag="INFO"), file=out)
             print(f"             Evidence   : {item.evidence}", file=out)
         for item in not_applicable:
             print(_format_finding_line(item, tag="N/A"), file=out)

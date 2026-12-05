@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 
 from dendrobium import __version__
 from dendrobium.compliance.evaluator import evaluate_compliance
+from dendrobium.config.settings import SettingsError, load_settings
 from dendrobium.reporting.console import (
     print_banner,
     print_compliance_report,
@@ -23,7 +24,8 @@ from dendrobium.reporting.console import (
 )
 from dendrobium.reporting.exporter import export_artifact
 from dendrobium.scanner.baseline.probe import ScanConnectionError
-from dendrobium.scanner.runner import run_baseline_scan
+from dendrobium.scanner.runner import run_baseline_scan, run_full_scan
+from dendrobium.scanner.zap.client import ZapConfig, ZapScannerError
 from dendrobium.storage.store import ScanNotFoundError, ScanStore
 
 FrameworkChoice = Literal["all", "asvs", "pci-dss", "iso27001"]
@@ -54,6 +56,9 @@ class CLIConfig:
     framework: FrameworkChoice = "all"
     verbose: bool = False
     output_path: Path | None = None
+    config_path: Path | None = None
+    zap_url: str | None = None
+    zap_api_key: str | None = None
 
 
 class _DendrobiumArgumentParser(argparse.ArgumentParser):
@@ -77,6 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  dendrobium -b https://example.com\n"
             "  dendrobium -bc https://example.com\n"
             "  dendrobium -fcv https://example.com --framework pci-dss\n"
+            "  dendrobium -f https://example.com --config dendrobium.json\n"
             "  dendrobium --history\n"
             "  dendrobium -c 20261204-005800-a1b2c3\n"
             "  dendrobium -c --latest"
@@ -126,6 +132,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Show Dendrobium version and exit.",
     )
     parser.add_argument(
+        "--config",
+        default=None,
+        metavar="PATH",
+        help="Path to settings JSON file (auto-loads ./dendrobium.json when present).",
+    )
+    parser.add_argument(
         "--framework",
         choices=SUPPORTED_FRAMEWORKS,
         default=None,
@@ -141,6 +153,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="List previously saved scans (scan_id, timestamp, target, mode).",
     )
+    parser.add_argument(
+        "--zap-url",
+        default=None,
+        metavar="URL",
+        help="Override OWASP ZAP daemon URL for -f mode.",
+    )
+    parser.add_argument(
+        "--zap-api-key",
+        default=None,
+        metavar="KEY",
+        help="Override OWASP ZAP API key for -f mode.",
+    )
 
     return parser
 
@@ -153,6 +177,8 @@ def _is_valid_http_url(value: str) -> bool:
 
 def validate_args(ns: argparse.Namespace) -> CLIConfig:
     """Validate parsed CLI namespace and return a strongly typed CLIConfig."""
+    config_path = Path(ns.config) if ns.config is not None else None
+
     if ns.history:
         if any(
             (
@@ -163,16 +189,26 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
                 ns.framework is not None,
                 ns.output is not None,
                 ns.target is not None,
+                ns.zap_url is not None,
+                ns.zap_api_key is not None,
             )
         ):
             raise CLIValidationError(
                 "--history cannot be combined with scan, compliance, or output flags."
             )
-        return CLIConfig(mode="history", verbose=ns.verbose)
+        return CLIConfig(mode="history", verbose=ns.verbose, config_path=config_path)
 
     if ns.baseline and ns.full:
         raise CLIValidationError(
             "Cannot combine --baseline (-b) and --full (-f); choose one scan mode."
+        )
+
+    if (ns.zap_url is not None or ns.zap_api_key is not None) and not ns.full:
+        raise CLIValidationError("--zap-url and --zap-api-key can only be used with --full (-f).")
+
+    if ns.zap_url is not None and not _is_valid_http_url(ns.zap_url):
+        raise CLIValidationError(
+            f"Invalid --zap-url '{ns.zap_url}': must start with http:// or https://."
         )
 
     if ns.framework is not None and not ns.compliance:
@@ -211,6 +247,9 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
             framework=framework,
             verbose=ns.verbose,
             output_path=output_path,
+            config_path=config_path,
+            zap_url=ns.zap_url,
+            zap_api_key=ns.zap_api_key,
         )
 
     # Mode 3: Standalone compliance evaluation on a saved scan (-c)
@@ -231,6 +270,7 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
             framework=framework,
             verbose=ns.verbose,
             output_path=output_path,
+            config_path=config_path,
         )
 
     raise CLIValidationError(
@@ -238,9 +278,41 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
     )
 
 
+def _finalize_scan_output(
+    artifact: object,
+    config: CLIConfig,
+    active_store: ScanStore,
+) -> int:
+    from dendrobium.models.scan import ScanArtifact
+
+    assert isinstance(artifact, ScanArtifact)
+    saved_path = active_store.save(artifact)
+    print_scan_summary(artifact, saved_path, verbose=config.verbose)
+
+    compliance_report = None
+    if config.run_compliance:
+        compliance_report = evaluate_compliance(artifact, framework=config.framework)
+        print_compliance_report(compliance_report, verbose=config.verbose)
+
+    if config.output_path is not None:
+        export_artifact(artifact, config.output_path, compliance_report=compliance_report)
+        print_info(f"Exported report to {config.output_path}")
+    return 0
+
+
 def dispatch(config: CLIConfig, *, store: ScanStore | None = None) -> int:
     """Execute the validated CLI command configuration."""
-    active_store = store if store is not None else ScanStore()
+    try:
+        settings = load_settings(
+            config.config_path,
+            zap_url=config.zap_url,
+            zap_api_key=config.zap_api_key,
+        )
+    except SettingsError as exc:
+        print_error(str(exc))
+        return 2
+
+    active_store = store if store is not None else ScanStore(settings.storage.scans_dir)
 
     if config.mode == "history":
         print_verbose(f"Storage lookup path: {active_store.scans_dir}", config.verbose)
@@ -253,32 +325,31 @@ def dispatch(config: CLIConfig, *, store: ScanStore | None = None) -> int:
         print_info(f"Starting Baseline passive WSTG scan against {config.target_url}")
         print_verbose("Verbose output enabled; scan mode=baseline", config.verbose)
         try:
-            artifact = run_baseline_scan(config.target_url)
+            artifact = run_baseline_scan(config.target_url, settings=settings)
         except ScanConnectionError as exc:
             print_error(str(exc))
             return 1
-
-        saved_path = active_store.save(artifact)
-        print_scan_summary(artifact, saved_path, verbose=config.verbose)
-
-        compliance_report = None
-        if config.run_compliance:
-            compliance_report = evaluate_compliance(artifact, framework=config.framework)
-            print_compliance_report(compliance_report, verbose=config.verbose)
-
-        if config.output_path is not None:
-            export_artifact(artifact, config.output_path, compliance_report=compliance_report)
-            print_info(f"Exported report to {config.output_path}")
-        return 0
+        return _finalize_scan_output(artifact, config, active_store)
 
     if config.mode == "full":
+        assert config.target_url is not None
+        zap_cfg = ZapConfig.from_settings(settings.zap)
         print_info(f"Starting Full active scan (OWASP ZAP + baseline) against {config.target_url}")
-        print_verbose("Verbose output enabled; scan mode=full", config.verbose)
-        if config.run_compliance:
-            print_info(f"Compliance evaluation queued post-scan (framework: {config.framework})")
-        if config.output_path is not None:
-            print_info(f"Report export destination: {config.output_path}")
-        return 0
+        print_verbose(
+            f"Verbose output enabled; ZAP daemon={zap_cfg.base_url}",
+            config.verbose,
+        )
+        try:
+            artifact = run_full_scan(
+                config.target_url,
+                settings=settings,
+                zap_config=zap_cfg,
+                on_progress=lambda msg: print_verbose(msg, config.verbose),
+            )
+        except (ScanConnectionError, ZapScannerError) as exc:
+            print_error(str(exc))
+            return 1
+        return _finalize_scan_output(artifact, config, active_store)
 
     if config.mode == "compliance":
         source_desc = (

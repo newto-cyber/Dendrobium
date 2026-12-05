@@ -26,6 +26,7 @@ Dendrobium separates vulnerability testing from regulatory mapping using a three
 
 - [`scans/`](https://github.com/newto-cyber/Dendrobium/tree/main/scans) — Saved scan JSON artifacts for historical compliance evaluation.
 - [`src/dendrobium/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium) — Core Python package and CLI entrypoint (`cli.py`).
+  - [`config/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/config) — Layered settings loader (`default_settings.json`, `dendrobium.json`, environment variables, and CLI overrides).
   - [`models/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/models) — Normalized schemas (`Finding`, `ScanMetadata`, `ScanArtifact`).
   - [`scanner/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner) — Scan orchestration engine (`runner.py`).
     - [`baseline/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner/baseline) — Passive WSTG checks (`headers.py`, `tls.py`, `cookies.py`).
@@ -50,9 +51,24 @@ Flags can be combined for single-command workflows or used independently to revi
 | `-v` | `--verbose` | Print detailed evidence, headers, and remediation steps. |
 | `-o` | `--output <path>` | Export report to a file (JSON or Markdown). |
 | `-V` | `--version` | Show Dendrobium version. |
+| | `--config <path>` | Path to a settings JSON file (auto-loads `./dendrobium.json` when present). |
 | | `--framework <name>` | Scope compliance scoring (`all`, `asvs`, `pci-dss`, `iso27001`). Default: `all`. |
 | | `--latest` | Target the most recent saved scan when running `-c`. |
 | | `--history` | List previously saved scans (`scan_id`, timestamp, target, mode). |
+| | `--zap-url <url>` | Override OWASP ZAP daemon URL for `-f` mode. |
+| | `--zap-api-key <key>` | Override OWASP ZAP API key for `-f` mode. |
+
+### Configuration (`dendrobium.json`)
+
+All timeouts, redirect caps, HSTS thresholds, ZAP daemon URLs/polling intervals/page sizes, and storage paths are configurable via `dendrobium.json` (or `--config <path>`) and `DENDROBIUM_*` environment variables (in precedence order: packaged defaults < `dendrobium.json` < `DENDROBIUM_*` env vars < CLI flags).
+
+### OWASP ZAP Daemon Setup (for `-f` Full Scan)
+
+Full Scan mode connects to a running OWASP ZAP daemon over HTTP:
+
+```bash
+docker run -d -u zap -p 8080:8080 ghcr.io/zaproxy/zaproxy:stable zap.sh -daemon -host 0.0.0.0 -port 8080 -config api.disablekey=true -config api.addrs.addr.name=.* -config api.addrs.addr.regex=true
+```
 
 ### Examples
 

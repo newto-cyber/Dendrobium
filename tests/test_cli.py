@@ -14,6 +14,7 @@ from dendrobium.cli import build_parser, main, validate_args
 from dendrobium.models import ScanArtifact, ScanMetadata, load_catalog
 from dendrobium.reporting.console import BANNER
 from dendrobium.scanner.baseline.probe import ScanConnectionError
+from dendrobium.scanner.zap.client import ZapScannerError
 from dendrobium.storage.store import ScanStore
 
 
@@ -133,6 +134,51 @@ class TestCLI(unittest.TestCase):
                 code, _, err = self._run_cli(["-b", "https://example.com"], store=store)
             self.assertEqual(code, 1)
             self.assertIn("DNS lookup failed", err)
+
+    def test_full_scan_execution_and_zap_error_exit_code(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ScanStore(Path(tmp) / "scans")
+            json_out = Path(tmp) / "full.json"
+            sample = self._sample_artifact("20261205-131500-full01")
+            with patch("dendrobium.cli.run_full_scan", return_value=sample):
+                code, out, err = self._run_cli(
+                    [
+                        "-fcv",
+                        "https://example.com",
+                        "--zap-url",
+                        "http://127.0.0.1:8090",
+                        "--zap-api-key",
+                        "secret",
+                        "-o",
+                        str(json_out),
+                    ],
+                    store=store,
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(err, "")
+            self.assertIn("Compliance Readiness Report", out)
+            self.assertTrue(json_out.is_file())
+
+            with patch(
+                "dendrobium.cli.run_full_scan",
+                side_effect=ZapScannerError("Unable to reach OWASP ZAP daemon"),
+            ):
+                code_err, _, err_zap = self._run_cli(["-f", "https://example.com"], store=store)
+            self.assertEqual(code_err, 1)
+            self.assertIn("Unable to reach OWASP ZAP daemon", err_zap)
+
+    def test_rejects_zap_flags_without_full_mode_or_bad_zap_url(self) -> None:
+        code_no_f, _, err_no_f = self._run_cli(
+            ["-b", "https://example.com", "--zap-url", "http://127.0.0.1:8080"]
+        )
+        self.assertEqual(code_no_f, 2)
+        self.assertIn("only be used with --full (-f)", err_no_f)
+
+        code_bad_url, _, err_bad_url = self._run_cli(
+            ["-f", "https://example.com", "--zap-url", "localhost:8080"]
+        )
+        self.assertEqual(code_bad_url, 2)
+        self.assertIn("Invalid --zap-url", err_bad_url)
 
     def test_standalone_compliance_latest_loads_saved_scan(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
