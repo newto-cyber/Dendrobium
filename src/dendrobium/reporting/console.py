@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
+import os
 from pathlib import Path
+import re
 import sys
 from typing import TextIO
 
@@ -23,6 +25,15 @@ _SEVERITY_RANK: dict[str, int] = {
     "info": 4,
 }
 
+_ANSI_RESET = "\033[0m"
+_ANSI_RED = "\033[91m"
+_ANSI_GREEN = "\033[92m"
+_ANSI_YELLOW = "\033[93m"
+_ANSI_CYAN = "\033[96m"
+_ANSI_DIM = "\033[2m"
+
+_PROGRESS_PCT_RE = re.compile(r"^(ZAP (?:Spider|Active Scan)) progress:\s*(\d+)%$")
+
 
 def _ensure_utf8(stream: TextIO) -> None:
     """Configure stream for UTF-8 output when supported by the runtime."""
@@ -34,9 +45,43 @@ def _ensure_utf8(stream: TextIO) -> None:
             pass
 
 
+def _supports_color(stream: TextIO) -> bool:
+    """Return True if stream is an interactive TTY and NO_COLOR is not set."""
+    if os.environ.get("NO_COLOR"):
+        return False
+    isatty = getattr(stream, "isatty", None)
+    return bool(callable(isatty) and isatty())
+
+
+def _enable_windows_ansi() -> None:
+    """Enable VT100 ANSI escape processing on Windows consoles."""
+    if sys.platform == "win32":
+        os.system("")
+
+
+def _colorize(text: str, color: str, stream: TextIO) -> str:
+    if not _supports_color(stream):
+        return text
+    return f"{color}{text}{_ANSI_RESET}"
+
+
+def _tag_color(tag: str) -> str:
+    upper = tag.strip().upper()
+    if upper in ("CRITICAL", "HIGH", "FAIL"):
+        return _ANSI_RED
+    if upper in ("MEDIUM", "N/A"):
+        return _ANSI_YELLOW
+    if upper == "LOW":
+        return _ANSI_CYAN
+    if upper == "PASS":
+        return _ANSI_GREEN
+    return _ANSI_DIM
+
+
 def print_banner(stream: TextIO | None = None) -> None:
     """Print the Dendrobium startup banner safely across terminal encodings."""
     out = stream if stream is not None else sys.stdout
+    _enable_windows_ansi()
     _ensure_utf8(out)
     print(f"\n{BANNER}\n  v{__version__}\n", file=out)
 
@@ -61,9 +106,40 @@ def print_error(message: str, stream: TextIO | None = None) -> None:
     print(f"[!] Error: {message}", file=err)
 
 
-def _format_finding_line(finding: Finding, *, tag: str) -> str:
+def print_zap_progress(
+    message: str,
+    enabled: bool,
+    stream: TextIO | None = None,
+) -> None:
+    """Render ZAP progress with a visual bar and leading percentage."""
+    if not enabled:
+        return
+    out = stream if stream is not None else sys.stdout
+    match = _PROGRESS_PCT_RE.match(message.strip())
+    if not match:
+        print(f"[v] {message}", file=out)
+        return
+
+    phase, pct_str = match.group(1), match.group(2)
+    pct = max(0, min(100, int(pct_str)))
+    bar_width = 25
+    filled = round((pct / 100) * bar_width)
+    bar = ("#" * filled) + ("-" * (bar_width - filled))
+    line = f"[*] {phase:<16} {pct:>3}% [{bar}]"
+
+    isatty = getattr(out, "isatty", None)
+    if callable(isatty) and isatty():
+        end = "\n" if pct >= 100 else "\r"
+        print(line, end=end, file=out, flush=True)
+    else:
+        print(line, file=out)
+
+
+def _format_finding_line(finding: Finding, *, tag: str, stream: TextIO) -> str:
     label = finding.check_id or finding.wstg_id
-    return f"  [{tag:<8}] {label} ({finding.wstg_id} | {finding.cwe_id}) - {finding.title}"
+    padded_tag = f"{tag:<8}"
+    colored_tag = _colorize(padded_tag, _tag_color(tag), stream)
+    return f"  [{colored_tag}] {label} ({finding.wstg_id} | {finding.cwe_id}) - {finding.title}"
 
 
 def print_scan_summary(
@@ -104,27 +180,30 @@ def print_scan_summary(
     print("-" * 72, file=out)
 
     if failed:
-        print("Failed Controls:", file=out)
+        print("\nFailed Controls:\n", file=out)
         for item in failed:
-            print(_format_finding_line(item, tag=item.severity.upper()), file=out)
+            print(_format_finding_line(item, tag=item.severity.upper(), stream=out), file=out)
             if verbose:
                 print(f"             Evidence   : {item.evidence}", file=out)
                 print(f"             Remediation: {item.remediation}", file=out)
+                print("", file=out)
     else:
-        print("  No failing controls detected.", file=out)
+        print("\n  No failing controls detected.", file=out)
 
     if verbose and (passed or not_applicable or informational):
-        print("", file=out)
-        print("Passed, Informational, & Not-Applicable Controls:", file=out)
+        print("\nPassed, Informational, & Not-Applicable Controls:\n", file=out)
         for item in passed:
-            print(_format_finding_line(item, tag="PASS"), file=out)
+            print(_format_finding_line(item, tag="PASS", stream=out), file=out)
             print(f"             Evidence   : {item.evidence}", file=out)
+            print("", file=out)
         for item in informational:
-            print(_format_finding_line(item, tag="INFO"), file=out)
+            print(_format_finding_line(item, tag="INFO", stream=out), file=out)
             print(f"             Evidence   : {item.evidence}", file=out)
+            print("", file=out)
         for item in not_applicable:
-            print(_format_finding_line(item, tag="N/A"), file=out)
+            print(_format_finding_line(item, tag="N/A", stream=out), file=out)
             print(f"             Reason     : {item.evidence}", file=out)
+            print("", file=out)
     print("", file=out)
 
 

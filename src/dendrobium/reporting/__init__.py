@@ -9,6 +9,7 @@ from dendrobium.reporting.console import (
     print_info,
     print_scan_summary,
     print_verbose,
+    print_zap_progress,
 )
 from dendrobium.reporting.exporter import export_artifact, render_markdown_report
 
@@ -22,5 +23,6 @@ __all__ = [
     "print_info",
     "print_scan_summary",
     "print_verbose",
+    "print_zap_progress",
     "render_markdown_report",
 ]

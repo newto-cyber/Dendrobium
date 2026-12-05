@@ -21,6 +21,7 @@ from dendrobium.reporting.console import (
     print_info,
     print_scan_summary,
     print_verbose,
+    print_zap_progress,
 )
 from dendrobium.reporting.exporter import export_artifact
 from dendrobium.scanner.baseline.probe import ScanConnectionError
@@ -344,7 +345,7 @@ def dispatch(config: CLIConfig, *, store: ScanStore | None = None) -> int:
                 config.target_url,
                 settings=settings,
                 zap_config=zap_cfg,
-                on_progress=lambda msg: print_verbose(msg, config.verbose),
+                on_progress=lambda msg: print_zap_progress(msg, config.verbose),
             )
         except (ScanConnectionError, ZapScannerError) as exc:
             print_error(str(exc))
