@@ -6,10 +6,6 @@ An automated web security and compliance scanner that translates technical vulne
 
 Dendrobium separates vulnerability testing from regulatory mapping using a three-layer pipeline:
 
-```text
-[1. Testing Engine (WSTG + ZAP)] ---> [2. Normalized Findings (CWE)] ---> [3. Compliance Mapper (ASVS / PCI-DSS / ISO 27001)]
-```
-
 1. **Testing Engine (OWASP WSTG + OWASP ZAP):**
    - **Baseline Scan (`-b`):** Passive, lightweight checks mapped to `WSTG-INFO`, `WSTG-CONF`, and passive `WSTG-CRYP` (security headers, TLS configuration, cookie flags, exposed server banners).
    - **Full Scan (`-f`):** Active testing via OWASP ZAP integration mapped to `WSTG-INPV`, `WSTG-ATHN`, and `WSTG-SESS`, combined with baseline checks.
@@ -24,18 +20,20 @@ Dendrobium separates vulnerability testing from regulatory mapping using a three
 
 ## Project Structure
 
-- [`scans/`](https://github.com/newto-cyber/Dendrobium/tree/main/scans) — Saved scan JSON artifacts for historical compliance evaluation.
-- [`src/dendrobium/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium) — Core Python package and CLI entrypoint (`cli.py`).
-  - [`config/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/config) — Layered settings loader (`default_settings.json`, `dendrobium.json`, environment variables, and CLI overrides).
-  - [`models/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/models) — Normalized schemas (`Finding`, `ScanMetadata`, `ScanArtifact`).
-  - [`scanner/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner) — Scan orchestration engine (`runner.py`).
-    - [`baseline/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner/baseline) — Passive WSTG checks (`headers.py`, `tls.py`, `cookies.py`).
-    - [`zap/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner/zap) — OWASP ZAP active client and CWE alert normalizer.
-  - [`compliance/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/compliance) — On-demand compliance readiness evaluator.
-    - [`data/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/compliance/data) — Static CWE-to-framework mapping dictionary (`mappings.json`).
-  - [`storage/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/storage) — Scan artifact persistence, `--latest` lookup, and `--history` listing.
-  - [`reporting/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/reporting) — Console (`-v`) output and JSON/Markdown file exporters (`-o`).
-- [`tests/`](https://github.com/newto-cyber/Dendrobium/tree/main/tests) — Unit test suite across CLI, scanner, normalizer, compliance, and storage layers.
+| Directory | Purpose |
+| :--- | :--- |
+| [`scans/`](https://github.com/newto-cyber/Dendrobium/tree/main/scans) | Saved scan JSON artifacts for historical compliance evaluation. |
+| [`src/dendrobium/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium) | Core Python package and CLI entrypoint (`cli.py`). |
+| [`src/dendrobium/config/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/config) | Layered settings loader (`default_settings.json`, `dendrobium.json`, `credentials.py`, env, CLI). |
+| [`src/dendrobium/models/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/models) | Normalized schemas (`Finding`, `ScanMetadata`, `ScanArtifact`). |
+| [`src/dendrobium/scanner/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner) | Scan orchestration engine (`runner.py`). |
+| [`src/dendrobium/scanner/baseline/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner/baseline) | Passive WSTG checks (`headers.py`, `tls.py`, `cookies.py`). |
+| [`src/dendrobium/scanner/zap/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner/zap) | OWASP ZAP active client and CWE alert normalizer. |
+| [`src/dendrobium/compliance/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/compliance) | On-demand compliance readiness evaluator. |
+| [`src/dendrobium/compliance/data/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/compliance/data) | Static CWE-to-framework mapping dictionary (`mappings.json`). |
+| [`src/dendrobium/storage/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/storage) | Scan artifact persistence, `--latest` lookup, and `--history` listing. |
+| [`src/dendrobium/reporting/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/reporting) | Console (`-v`) output and JSON/Markdown file exporters (`-o`). |
+| [`tests/`](https://github.com/newto-cyber/Dendrobium/tree/main/tests) | Unit test suite across CLI, scanner, normalizer, compliance, and storage layers. |
 
 ## CLI Usage
 
