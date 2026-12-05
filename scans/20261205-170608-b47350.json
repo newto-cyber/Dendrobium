@@ -1,0 +1,271 @@
+{
+  "schema_version": "1.0",
+  "scan_metadata": {
+    "scan_id": "20261205-170608-b47350",
+    "target": "http://localhost:3000",
+    "scan_mode": "full",
+    "timestamp_utc": "2026-12-05T17:06:08Z",
+    "checks_executed": [
+      "WSTG-INFO-02",
+      "WSTG-INFO-08",
+      "WSTG-CONF-07",
+      "WSTG-CONF-02",
+      "WSTG-CLNT-09",
+      "WSTG-CLNT-07",
+      "WSTG-CRYP-03",
+      "WSTG-CRYP-01",
+      "WSTG-SESS-02",
+      "WSTG-INPV-01",
+      "WSTG-INPV-05",
+      "WSTG-INPV-12",
+      "WSTG-INPV-07",
+      "WSTG-ATHZ-01",
+      "WSTG-SESS-05",
+      "WSTG-CONF-04"
+    ]
+  },
+  "findings": [
+    {
+      "wstg_id": "WSTG-INFO-02",
+      "cwe_id": "CWE-497",
+      "title": "Web Server Version Disclosure via Server Header",
+      "status": "pass",
+      "severity": "low",
+      "source": "native",
+      "evidence": "Server header is absent",
+      "remediation": "Configure the web server or reverse proxy to suppress version tokens in the Server HTTP response header.",
+      "check_id": "INFO-SERVER-BANNER"
+    },
+    {
+      "wstg_id": "WSTG-INFO-08",
+      "cwe_id": "CWE-497",
+      "title": "Backend Framework Disclosure via HTTP Headers",
+      "status": "pass",
+      "severity": "low",
+      "source": "native",
+      "evidence": "No framework disclosure headers present",
+      "remediation": "Remove X-Powered-By, X-AspNet-Version, X-AspNetMvc-Version, and X-Generator headers from application responses.",
+      "check_id": "INFO-TECH-HEADER"
+    },
+    {
+      "wstg_id": "WSTG-CONF-07",
+      "cwe_id": "CWE-319",
+      "title": "Missing or Weak Strict-Transport-Security (HSTS) Header",
+      "status": "not_applicable",
+      "severity": "medium",
+      "source": "native",
+      "evidence": "Final response served over plain HTTP; HSTS applies only to HTTPS responses",
+      "remediation": "Return Strict-Transport-Security: max-age=31536000; includeSubDomains on all HTTPS responses.",
+      "check_id": "CONF-HSTS"
+    },
+    {
+      "wstg_id": "WSTG-CONF-02",
+      "cwe_id": "CWE-693",
+      "title": "Missing or Unsafe Content-Security-Policy (CSP)",
+      "status": "fail",
+      "severity": "medium",
+      "source": "native",
+      "evidence": "Content-Security-Policy header missing",
+      "remediation": "Define a restrictive Content-Security-Policy header without unsafe-inline, unsafe-eval, or wildcard script sources.",
+      "check_id": "CONF-CSP"
+    },
+    {
+      "wstg_id": "WSTG-CLNT-09",
+      "cwe_id": "CWE-1021",
+      "title": "Missing Anti-Clickjacking Protection",
+      "status": "pass",
+      "severity": "medium",
+      "source": "native",
+      "evidence": "X-Frame-Options restricts framing: 'SAMEORIGIN'",
+      "remediation": "Set X-Frame-Options to DENY or SAMEORIGIN, or define a restrictive frame-ancestors directive in Content-Security-Policy.",
+      "check_id": "CLNT-CLICKJACKING"
+    },
+    {
+      "wstg_id": "WSTG-CONF-02",
+      "cwe_id": "CWE-693",
+      "title": "Missing X-Content-Type-Options: nosniff Header",
+      "status": "pass",
+      "severity": "low",
+      "source": "native",
+      "evidence": "X-Content-Type-Options: nosniff is set",
+      "remediation": "Add X-Content-Type-Options: nosniff to all HTTP responses to prevent MIME-type sniffing.",
+      "check_id": "CONF-MIME-SNIFF"
+    },
+    {
+      "wstg_id": "WSTG-CONF-02",
+      "cwe_id": "CWE-200",
+      "title": "Missing or Unsafe Referrer-Policy Header",
+      "status": "fail",
+      "severity": "low",
+      "source": "native",
+      "evidence": "Referrer-Policy header missing",
+      "remediation": "Set Referrer-Policy to strict-origin-when-cross-origin or no-referrer to prevent leaking sensitive URL paths.",
+      "check_id": "CONF-REFERRER-POLICY"
+    },
+    {
+      "wstg_id": "WSTG-CLNT-07",
+      "cwe_id": "CWE-942",
+      "title": "Overly Permissive Cross-Origin Resource Sharing (CORS) Policy",
+      "status": "fail",
+      "severity": "medium",
+      "source": "native",
+      "evidence": "Permissive Access-Control-Allow-Origin policy: '*'",
+      "remediation": "Restrict Access-Control-Allow-Origin to an explicit allowlist of trusted origins and never combine wildcards or reflected origins with credentials.",
+      "check_id": "CLNT-CORS"
+    },
+    {
+      "wstg_id": "WSTG-CRYP-03",
+      "cwe_id": "CWE-319",
+      "title": "Unencrypted HTTP Transport Without HTTPS Redirect",
+      "status": "fail",
+      "severity": "high",
+      "source": "native",
+      "evidence": "Target served over unencrypted HTTP without HTTPS redirect: http://localhost:3000",
+      "remediation": "Enforce HTTPS across all endpoints and configure permanent 301/308 redirects from HTTP to HTTPS.",
+      "check_id": "CRYP-CLEARTEXT-HTTP"
+    },
+    {
+      "wstg_id": "WSTG-CRYP-01",
+      "cwe_id": "CWE-326",
+      "title": "Deprecated TLS Protocol Version Supported",
+      "status": "not_applicable",
+      "severity": "high",
+      "source": "native",
+      "evidence": "No HTTPS/TLS endpoint negotiated (target served over plain HTTP)",
+      "remediation": "Disable SSLv3, TLS 1.0, and TLS 1.1; support only TLS 1.2 and TLS 1.3.",
+      "check_id": "CRYP-WEAK-TLS-PROTOCOL"
+    },
+    {
+      "wstg_id": "WSTG-CRYP-01",
+      "cwe_id": "CWE-327",
+      "title": "Weak or Broken TLS Cipher Suite Negotiated",
+      "status": "not_applicable",
+      "severity": "high",
+      "source": "native",
+      "evidence": "No TLS cipher suite negotiated",
+      "remediation": "Disable RC4, 3DES, NULL, EXPORT, and anonymous cipher suites; prefer AEAD suites (AES-GCM, ChaCha20-Poly1305).",
+      "check_id": "CRYP-WEAK-CIPHER"
+    },
+    {
+      "wstg_id": "WSTG-CRYP-01",
+      "cwe_id": "CWE-295",
+      "title": "Invalid, Expired, or Untrusted TLS Certificate",
+      "status": "not_applicable",
+      "severity": "high",
+      "source": "native",
+      "evidence": "No TLS certificate presented (target served over plain HTTP)",
+      "remediation": "Provision a valid certificate from a trusted CA matching the target hostname and automate renewal prior to expiration.",
+      "check_id": "CRYP-CERT-VALIDATION"
+    },
+    {
+      "wstg_id": "WSTG-SESS-02",
+      "cwe_id": "CWE-614",
+      "title": "Cookie Set Without Secure Flag",
+      "status": "not_applicable",
+      "severity": "medium",
+      "source": "native",
+      "evidence": "No Set-Cookie headers returned in response",
+      "remediation": "Set the Secure attribute on all cookies so browsers only transmit them over encrypted HTTPS connections.",
+      "check_id": "SESS-COOKIE-SECURE"
+    },
+    {
+      "wstg_id": "WSTG-SESS-02",
+      "cwe_id": "CWE-1004",
+      "title": "Cookie Set Without HttpOnly Flag",
+      "status": "not_applicable",
+      "severity": "medium",
+      "source": "native",
+      "evidence": "No Set-Cookie headers returned in response",
+      "remediation": "Set the HttpOnly attribute on session and authentication cookies to block client-side JavaScript access.",
+      "check_id": "SESS-COOKIE-HTTPONLY"
+    },
+    {
+      "wstg_id": "WSTG-SESS-02",
+      "cwe_id": "CWE-1275",
+      "title": "Cookie Missing or Misconfigured SameSite Attribute",
+      "status": "not_applicable",
+      "severity": "low",
+      "source": "native",
+      "evidence": "No Set-Cookie headers returned in response",
+      "remediation": "Configure SameSite=Lax or SameSite=Strict on cookies, or ensure SameSite=None is paired with Secure.",
+      "check_id": "SESS-COOKIE-SAMESITE"
+    },
+    {
+      "wstg_id": "WSTG-INPV-01",
+      "cwe_id": "CWE-79",
+      "title": "Cross-Site Scripting (XSS) Protection",
+      "status": "pass",
+      "severity": "high",
+      "source": "zap",
+      "evidence": "OWASP ZAP Spider and Active Scan completed with 0 alerts for CWE-79 (WSTG-INPV-01)",
+      "remediation": "Apply context-aware output encoding and strict input validation before rendering user-supplied data.",
+      "check_id": "ACT-XSS"
+    },
+    {
+      "wstg_id": "WSTG-INPV-05",
+      "cwe_id": "CWE-89",
+      "title": "SQL Injection Protection",
+      "status": "pass",
+      "severity": "critical",
+      "source": "zap",
+      "evidence": "OWASP ZAP Spider and Active Scan completed with 0 alerts for CWE-89 (WSTG-INPV-05)",
+      "remediation": "Use parameterized queries or prepared statements for all database access.",
+      "check_id": "ACT-SQLI"
+    },
+    {
+      "wstg_id": "WSTG-INPV-12",
+      "cwe_id": "CWE-78",
+      "title": "OS Command Injection Protection",
+      "status": "pass",
+      "severity": "critical",
+      "source": "zap",
+      "evidence": "OWASP ZAP Spider and Active Scan completed with 0 alerts for CWE-78 (WSTG-INPV-12)",
+      "remediation": "Avoid invoking OS shells with user input; use safe argument-array APIs.",
+      "check_id": "ACT-CMDI"
+    },
+    {
+      "wstg_id": "WSTG-INPV-07",
+      "cwe_id": "CWE-611",
+      "title": "XML External Entity (XXE) Protection",
+      "status": "pass",
+      "severity": "high",
+      "source": "zap",
+      "evidence": "OWASP ZAP Spider and Active Scan completed with 0 alerts for CWE-611 (WSTG-INPV-07)",
+      "remediation": "Disable external DTDs and entity resolution in all XML parsers.",
+      "check_id": "ACT-XXE"
+    },
+    {
+      "wstg_id": "WSTG-ATHZ-01",
+      "cwe_id": "CWE-22",
+      "title": "Path Traversal Protection",
+      "status": "pass",
+      "severity": "high",
+      "source": "zap",
+      "evidence": "OWASP ZAP Spider and Active Scan completed with 0 alerts for CWE-22 (WSTG-ATHZ-01)",
+      "remediation": "Canonicalize file paths and verify resolved paths stay strictly inside an allowed base directory.",
+      "check_id": "ACT-PATH-TRAVERSAL"
+    },
+    {
+      "wstg_id": "WSTG-SESS-05",
+      "cwe_id": "CWE-352",
+      "title": "Anti-CSRF Token Protection",
+      "status": "pass",
+      "severity": "medium",
+      "source": "zap",
+      "evidence": "OWASP ZAP Spider and Active Scan completed with 0 alerts for CWE-352 (WSTG-SESS-05)",
+      "remediation": "Require unpredictable anti-CSRF tokens on all state-changing endpoints alongside SameSite cookies.",
+      "check_id": "ACT-CSRF"
+    },
+    {
+      "wstg_id": "WSTG-CONF-04",
+      "cwe_id": "CWE-538",
+      "title": "Backup and Sensitive File Exposure Protection",
+      "status": "pass",
+      "severity": "high",
+      "source": "zap",
+      "evidence": "OWASP ZAP Spider and Active Scan completed with 0 alerts for CWE-538 (WSTG-CONF-04)",
+      "remediation": "Block public web access to .git, .env, .htaccess, and backup archives.",
+      "check_id": "ACT-SENSITIVE-FILES"
+    }
+  ]
+}
