@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import re
 
+from dendrobium.config.settings import load_settings
 from dendrobium.models.catalog import TechnicalCWECatalog
 from dendrobium.models.scan import Finding
 from dendrobium.scanner.baseline.probe import PassiveTargetSnapshot
 
 _VERSION_TOKEN_RE = re.compile(r"(/\s*\d|\b\d+\.\d+)")
 _HSTS_MAX_AGE_RE = re.compile(r"(?:^|;)\s*max-age\s*=\s*(\d+)", re.IGNORECASE)
-_MIN_HSTS_MAX_AGE = 31536000
 
 _TECH_DISCLOSURE_HEADERS: tuple[str, ...] = (
     "X-Powered-By",
@@ -88,7 +88,11 @@ def _check_tech_headers(snapshot: PassiveTargetSnapshot, catalog: TechnicalCWECa
     )
 
 
-def _check_hsts(snapshot: PassiveTargetSnapshot, catalog: TechnicalCWECatalog) -> Finding:
+def _check_hsts(
+    snapshot: PassiveTargetSnapshot,
+    catalog: TechnicalCWECatalog,
+    min_hsts_max_age: int,
+) -> Finding:
     if not snapshot.is_final_https:
         return catalog.create_finding(
             "CONF-HSTS",
@@ -110,13 +114,13 @@ def _check_hsts(snapshot: PassiveTargetSnapshot, catalog: TechnicalCWECatalog) -
             evidence=f"Strict-Transport-Security missing valid max-age directive: '{hsts}'",
         )
     max_age = int(match.group(1))
-    if max_age < _MIN_HSTS_MAX_AGE:
+    if max_age < min_hsts_max_age:
         return catalog.create_finding(
             "CONF-HSTS",
             status="fail",
             evidence=(
                 f"Strict-Transport-Security max-age={max_age} is below "
-                f"recommended minimum ({_MIN_HSTS_MAX_AGE}s)"
+                f"recommended minimum ({min_hsts_max_age}s)"
             ),
         )
     return catalog.create_finding(
@@ -289,13 +293,21 @@ def _check_cors(snapshot: PassiveTargetSnapshot, catalog: TechnicalCWECatalog) -
 
 
 def evaluate_header_checks(
-    snapshot: PassiveTargetSnapshot, catalog: TechnicalCWECatalog
+    snapshot: PassiveTargetSnapshot,
+    catalog: TechnicalCWECatalog,
+    *,
+    min_hsts_max_age: int | None = None,
 ) -> list[Finding]:
     """Run all 8 passive HTTP security header and banner checks."""
+    eff_min_hsts = (
+        min_hsts_max_age
+        if min_hsts_max_age is not None
+        else load_settings().baseline.min_hsts_max_age
+    )
     return [
         _check_server_banner(snapshot, catalog),
         _check_tech_headers(snapshot, catalog),
-        _check_hsts(snapshot, catalog),
+        _check_hsts(snapshot, catalog, eff_min_hsts),
         _check_csp(snapshot, catalog),
         _check_clickjacking(snapshot, catalog),
         _check_mime_sniff(snapshot, catalog),

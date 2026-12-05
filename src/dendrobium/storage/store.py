@@ -6,9 +6,8 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
+from dendrobium.config.settings import load_settings
 from dendrobium.models.scan import ScanArtifact, ScanMode
-
-DEFAULT_SCANS_DIR = Path("scans")
 
 
 class ScanNotFoundError(Exception):
@@ -31,8 +30,8 @@ class ScanSummary:
 class ScanStore:
     """Filesystem repository managing persisted JSON scan artifacts."""
 
-    def __init__(self, scans_dir: Path = DEFAULT_SCANS_DIR) -> None:
-        self.scans_dir = scans_dir
+    def __init__(self, scans_dir: Path | None = None) -> None:
+        self.scans_dir = scans_dir if scans_dir is not None else load_settings().storage.scans_dir
 
     def save(self, artifact: ScanArtifact) -> Path:
         """Persist a ScanArtifact to scans/<scan_id>.json and return the saved path."""

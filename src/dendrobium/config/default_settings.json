@@ -1,0 +1,23 @@
+{
+  "baseline": {
+    "timeout": 10.0,
+    "legacy_tls_probe_timeout": 3.0,
+    "max_redirects": 5,
+    "cors_probe_origin": "https://dendrobium-probe.invalid",
+    "min_hsts_max_age": 31536000
+  },
+  "zap": {
+    "base_url": "http://127.0.0.1:8080",
+    "api_key": "",
+    "request_timeout": 30.0,
+    "spider_timeout": 120.0,
+    "pscan_timeout": 60.0,
+    "ascan_timeout": 300.0,
+    "poll_interval": 2.0,
+    "spider_max_children": 10,
+    "alert_page_size": 500
+  },
+  "storage": {
+    "scans_dir": "scans"
+  }
+}

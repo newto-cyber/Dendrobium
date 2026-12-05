@@ -12,10 +12,13 @@ from urllib.parse import urlparse
 import urllib.request
 
 from dendrobium import __version__
+from dendrobium.config.settings import BaselineSettings, load_settings
 
-DEFAULT_TIMEOUT_SECONDS = 10.0
-MAX_REDIRECTS = 5
-DEFAULT_CORS_PROBE_ORIGIN = "https://dendrobium-probe.invalid"
+
+def _default_baseline_settings() -> BaselineSettings:
+    return load_settings(auto_discover=False).baseline
+
+
 DEFAULT_USER_AGENT = f"Dendrobium/{__version__} (Passive Baseline Scanner)"
 
 
@@ -48,7 +51,7 @@ class PassiveTargetSnapshot:
     headers: dict[str, str] = field(default_factory=dict)
     raw_set_cookies: tuple[str, ...] = ()
     redirect_chain: tuple[str, ...] = ()
-    sent_origin: str = DEFAULT_CORS_PROBE_ORIGIN
+    sent_origin: str = field(default_factory=lambda: _default_baseline_settings().cors_probe_origin)
     tls_info: TLSHandshakeInfo | None = None
 
     @property
@@ -67,7 +70,7 @@ class PassiveTargetSnapshot:
 class _TrackingRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Tracks HTTP redirect hops and enforces a strict maximum hop count."""
 
-    def __init__(self, max_redirects: int = MAX_REDIRECTS) -> None:
+    def __init__(self, max_redirects: int) -> None:
         super().__init__()
         self.max_redirects = max_redirects
         self.visited: list[str] = []
@@ -101,10 +104,9 @@ def _extract_headers_and_cookies(msg: HTTPMessage) -> tuple[dict[str, str], tupl
     return merged, raw_cookies
 
 
-def _probe_legacy_tls_versions(host: str, port: int, timeout: float) -> tuple[str, ...]:
+def _probe_legacy_tls_versions(host: str, port: int, probe_timeout: float) -> tuple[str, ...]:
     """Check whether deprecated TLSv1.0 or TLSv1.1 handshakes succeed."""
     accepted: list[str] = []
-    probe_timeout = min(timeout, 3.0)
     candidates = (
         getattr(ssl.TLSVersion, "TLSv1", None),
         getattr(ssl.TLSVersion, "TLSv1_1", None),
@@ -136,9 +138,17 @@ def inspect_tls_endpoint(
     host: str,
     port: int = 443,
     *,
-    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    timeout: float | None = None,
+    legacy_probe_timeout: float | None = None,
 ) -> TLSHandshakeInfo:
     """Perform a passive TLS handshake to inspect protocol, cipher, and certificate validity."""
+    cfg = load_settings().baseline
+    eff_timeout = timeout if timeout is not None else cfg.timeout
+    eff_legacy_timeout = min(
+        eff_timeout,
+        legacy_probe_timeout if legacy_probe_timeout is not None else cfg.legacy_tls_probe_timeout,
+    )
+
     protocol_version: str | None = None
     cipher_name: str | None = None
     cipher_bits: int | None = None
@@ -148,7 +158,7 @@ def inspect_tls_endpoint(
 
     verified_ctx = ssl.create_default_context()
     try:
-        with socket.create_connection((host, port), timeout=timeout) as raw_sock:
+        with socket.create_connection((host, port), timeout=eff_timeout) as raw_sock:
             with verified_ctx.wrap_socket(raw_sock, server_hostname=host) as ssock:
                 cert_valid = True
                 protocol_version = ssock.version()
@@ -175,7 +185,7 @@ def inspect_tls_endpoint(
         unverified_ctx.check_hostname = False
         unverified_ctx.verify_mode = ssl.CERT_NONE
         try:
-            with socket.create_connection((host, port), timeout=timeout) as raw_sock:
+            with socket.create_connection((host, port), timeout=eff_timeout) as raw_sock:
                 with unverified_ctx.wrap_socket(raw_sock, server_hostname=host) as ssock:
                     protocol_version = ssock.version()
                     cipher_tuple = ssock.cipher()
@@ -186,7 +196,7 @@ def inspect_tls_endpoint(
             if cert_error is None:
                 cert_error = str(exc)
 
-    legacy = _probe_legacy_tls_versions(host, port, timeout)
+    legacy = _probe_legacy_tls_versions(host, port, eff_legacy_timeout)
     return TLSHandshakeInfo(
         host=host,
         port=port,
@@ -204,10 +214,11 @@ def _execute_http_get(
     target_url: str,
     *,
     timeout: float,
+    max_redirects: int,
     sent_origin: str,
     ssl_context: ssl.SSLContext,
 ) -> tuple[str, int, dict[str, str], tuple[str, ...], tuple[str, ...]]:
-    redirect_tracker = _TrackingRedirectHandler(max_redirects=MAX_REDIRECTS)
+    redirect_tracker = _TrackingRedirectHandler(max_redirects=max_redirects)
     opener = urllib.request.build_opener(
         redirect_tracker,
         urllib.request.HTTPSHandler(context=ssl_context),
@@ -249,16 +260,22 @@ def _execute_http_get(
 def collect_passive_snapshot(
     target_url: str,
     *,
-    timeout: float = DEFAULT_TIMEOUT_SECONDS,
-    sent_origin: str = DEFAULT_CORS_PROBE_ORIGIN,
+    baseline_settings: BaselineSettings | None = None,
+    timeout: float | None = None,
+    sent_origin: str | None = None,
 ) -> PassiveTargetSnapshot:
-    """Perform passive HTTP GET + TLS inspection and return a PassiveTargetSnapshot."""
+    """Perform passive HTTP GET + TLS inspection using configured BaselineSettings."""
+    cfg = baseline_settings if baseline_settings is not None else load_settings().baseline
+    eff_timeout = timeout if timeout is not None else cfg.timeout
+    eff_origin = sent_origin if sent_origin is not None else cfg.cors_probe_origin
+
     verified_ctx = ssl.create_default_context()
     try:
         final_url, status_code, headers, cookies, chain = _execute_http_get(
             target_url,
-            timeout=timeout,
-            sent_origin=sent_origin,
+            timeout=eff_timeout,
+            max_redirects=cfg.max_redirects,
+            sent_origin=eff_origin,
             ssl_context=verified_ctx,
         )
     except ScanConnectionError:
@@ -272,8 +289,9 @@ def collect_passive_snapshot(
             try:
                 final_url, status_code, headers, cookies, chain = _execute_http_get(
                     target_url,
-                    timeout=timeout,
-                    sent_origin=sent_origin,
+                    timeout=eff_timeout,
+                    max_redirects=cfg.max_redirects,
+                    sent_origin=eff_origin,
                     ssl_context=unverified_ctx,
                 )
             except (urllib.error.URLError, OSError, ScanConnectionError) as retry_exc:
@@ -295,7 +313,12 @@ def collect_passive_snapshot(
     )
     if https_target is not None and https_target.hostname:
         port = https_target.port or 443
-        tls_info = inspect_tls_endpoint(https_target.hostname, port, timeout=timeout)
+        tls_info = inspect_tls_endpoint(
+            https_target.hostname,
+            port,
+            timeout=eff_timeout,
+            legacy_probe_timeout=cfg.legacy_tls_probe_timeout,
+        )
 
     return PassiveTargetSnapshot(
         requested_url=target_url,
@@ -304,6 +327,6 @@ def collect_passive_snapshot(
         headers=headers,
         raw_set_cookies=cookies,
         redirect_chain=chain,
-        sent_origin=sent_origin,
+        sent_origin=eff_origin,
         tls_info=tls_info,
     )

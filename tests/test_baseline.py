@@ -12,9 +12,9 @@ import urllib.error
 import urllib.request
 import urllib.response
 
+from dendrobium.config import load_settings
 from dendrobium.models import load_catalog
 from dendrobium.scanner.baseline.probe import (
-    DEFAULT_CORS_PROBE_ORIGIN,
     PassiveTargetSnapshot,
     ScanConnectionError,
     TLSHandshakeInfo,
@@ -108,6 +108,7 @@ class TestBaselineChecks(unittest.TestCase):
         self.assertNotIn("TOP_SECRET_VALUE_ABC", serialized)
 
     def test_vulnerable_https_snapshot_flags_expected_failures_and_escalations(self) -> None:
+        probe_origin = load_settings(auto_discover=False).baseline.cors_probe_origin
         snapshot = PassiveTargetSnapshot(
             requested_url="https://insecure.example.com",
             final_url="https://insecure.example.com",
@@ -118,11 +119,11 @@ class TestBaselineChecks(unittest.TestCase):
                 "Strict-Transport-Security": "max-age=300",
                 "Content-Security-Policy": "default-src 'self' 'unsafe-inline' 'unsafe-eval'",
                 "Referrer-Policy": "unsafe-url",
-                "Access-Control-Allow-Origin": DEFAULT_CORS_PROBE_ORIGIN,
+                "Access-Control-Allow-Origin": probe_origin,
                 "Access-Control-Allow-Credentials": "true",
             },
             raw_set_cookies=("sessionid=SENSITIVE_COOKIE_TOKEN_999; SameSite=None",),
-            sent_origin=DEFAULT_CORS_PROBE_ORIGIN,
+            sent_origin=probe_origin,
             tls_info=TLSHandshakeInfo(
                 host="insecure.example.com",
                 port=443,
