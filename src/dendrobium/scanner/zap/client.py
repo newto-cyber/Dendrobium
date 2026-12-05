@@ -21,6 +21,14 @@ class ZapScannerError(Exception):
     """Raised when the OWASP ZAP daemon cannot be reached or returns an API error."""
 
 
+class ZapAuthError(ZapScannerError):
+    """Raised when the OWASP ZAP daemon rejects the configured API key."""
+
+
+class _ZapConnectionError(ZapScannerError):
+    """Internal error raised when a ZAP endpoint is unreachable over TCP/HTTP."""
+
+
 def _default_zap_settings() -> ZapSettings:
     return load_settings(auto_discover=False).zap
 
@@ -40,6 +48,13 @@ class ZapConfig:
         default_factory=lambda: _default_zap_settings().spider_max_children
     )
     alert_page_size: int = field(default_factory=lambda: _default_zap_settings().alert_page_size)
+    fallback_ports: tuple[int, ...] = field(
+        default_factory=lambda: _default_zap_settings().fallback_ports
+    )
+    probe_timeout: float = field(default_factory=lambda: _default_zap_settings().probe_timeout)
+    allow_port_fallback: bool = field(
+        default_factory=lambda: _default_zap_settings().allow_port_fallback
+    )
 
     @classmethod
     def from_settings(cls, zap_settings: ZapSettings) -> ZapConfig:
@@ -54,6 +69,9 @@ class ZapConfig:
             poll_interval=zap_settings.poll_interval,
             spider_max_children=zap_settings.spider_max_children,
             alert_page_size=zap_settings.alert_page_size,
+            fallback_ports=zap_settings.fallback_ports,
+            probe_timeout=zap_settings.probe_timeout,
+            allow_port_fallback=zap_settings.allow_port_fallback,
         )
 
 
@@ -80,21 +98,28 @@ class ZapClient:
             self.config = ZapConfig.from_settings(config)
         else:
             self.config = config
+        self._active_base_url = self.config.base_url.rstrip("/")
         self._http_get = http_get if http_get is not None else _default_http_get
         self._sleep = sleep_fn
         self._clock = clock_fn
 
-    def _request_json(
-        self, path: str, params: dict[str, str | int] | None = None
+    def _request_json_at(
+        self,
+        base_url: str,
+        path: str,
+        params: dict[str, str | int] | None = None,
+        *,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         query = f"?{urllib.parse.urlencode(params)}" if params else ""
-        url = f"{self.config.base_url.rstrip('/')}{path}{query}"
+        url = f"{base_url.rstrip('/')}{path}{query}"
         headers = {"Accept": "application/json"}
         if self.config.api_key:
             headers["X-ZAP-API-Key"] = self.config.api_key
 
+        eff_timeout = timeout if timeout is not None else self.config.request_timeout
         try:
-            raw_bytes = self._http_get(url, headers, self.config.request_timeout)
+            raw_bytes = self._http_get(url, headers, eff_timeout)
         except urllib.error.HTTPError as exc:
             body = ""
             try:
@@ -104,18 +129,18 @@ class ZapClient:
             finally:
                 exc.close()
             if exc.code in (401, 403) or "bad_api_key" in body.lower():
-                raise ZapScannerError(
+                raise ZapAuthError(
                     "OWASP ZAP rejected the API request (HTTP "
-                    f"{exc.code}). Configure zap.api_key in dendrobium.json, "
-                    "set DENDROBIUM_ZAP_API_KEY, or pass --zap-api-key."
+                    f"{exc.code}). Run 'dendrobium --save-zap-key' to store your API key "
+                    "securely, set DENDROBIUM_ZAP_API_KEY, or pass --zap-api-key."
                 ) from exc
             raise ZapScannerError(
                 f"OWASP ZAP API error on {path}: HTTP {exc.code} {body}".strip()
             ) from exc
         except (urllib.error.URLError, OSError) as exc:
             reason = getattr(exc, "reason", exc)
-            raise ZapScannerError(
-                f"Unable to reach OWASP ZAP daemon at {self.config.base_url} ({reason}). "
+            raise _ZapConnectionError(
+                f"Unable to reach OWASP ZAP daemon at {base_url} ({reason}). "
                 "Ensure ZAP is running at the configured zap.base_url (in dendrobium.json, "
                 "DENDROBIUM_ZAP_URL, or --zap-url)."
             ) from exc
@@ -129,8 +154,57 @@ class ZapClient:
             raise ZapScannerError(f"Unexpected response format from OWASP ZAP at {path}")
 
         if "code" in payload and "message" in payload and len(payload) <= 3:
+            if str(payload["code"]).lower() == "bad_api_key":
+                raise ZapAuthError(
+                    f"OWASP ZAP API error ({payload['code']}): {payload['message']}. "
+                    "Run 'dendrobium --save-zap-key' to store your API key securely, "
+                    "set DENDROBIUM_ZAP_API_KEY, or pass --zap-api-key."
+                )
             raise ZapScannerError(f"OWASP ZAP API error ({payload['code']}): {payload['message']}")
         return payload
+
+    def _request_json(
+        self, path: str, params: dict[str, str | int] | None = None
+    ) -> dict[str, Any]:
+        return self._request_json_at(self._active_base_url, path, params)
+
+    def resolve_endpoint(self, *, on_progress: ProgressCallback | None = None) -> str:
+        """Probe active/fallback local ZAP endpoints and return the detected ZAP version."""
+        initial_url = self._active_base_url
+        candidates: list[str] = [initial_url]
+        if self.config.allow_port_fallback:
+            for port in self.config.fallback_ports:
+                cand = f"http://127.0.0.1:{port}"
+                if cand not in candidates:
+                    candidates.append(cand)
+
+        probe_timeout = (
+            min(self.config.probe_timeout, self.config.request_timeout)
+            if len(candidates) > 1
+            else self.config.request_timeout
+        )
+
+        last_exc: _ZapConnectionError | None = None
+        for candidate in candidates:
+            try:
+                res = self._request_json_at(
+                    candidate, "/JSON/core/view/version/", timeout=probe_timeout
+                )
+            except _ZapConnectionError as exc:
+                last_exc = exc
+                continue
+
+            self._active_base_url = candidate
+            if candidate != initial_url and on_progress is not None:
+                on_progress(f"Auto-switched to OWASP ZAP daemon at {candidate}")
+            return str(res.get("version", "unknown"))
+
+        tried = ", ".join(candidates)
+        detail = f" ({last_exc})" if last_exc is not None and len(candidates) == 1 else ""
+        raise ZapScannerError(
+            f"Unable to reach OWASP ZAP daemon (tried: {tried}){detail}. "
+            "Ensure ZAP is running or pass --zap-url."
+        ) from last_exc
 
     def get_version(self) -> str:
         """Verify connectivity and return the running OWASP ZAP version."""
@@ -266,10 +340,10 @@ class ZapClient:
         *,
         on_progress: ProgressCallback | None = None,
     ) -> list[dict[str, Any]]:
-        """Run full ZAP workflow (version check -> access -> spider -> pscan -> ascan -> alerts)."""
-        version = self.get_version()
+        """Run full ZAP workflow (resolve/version -> access -> spider -> pscan -> ascan -> alerts)."""
+        version = self.resolve_endpoint(on_progress=on_progress)
         if on_progress is not None:
-            on_progress(f"Connected to OWASP ZAP daemon v{version} at {self.config.base_url}")
+            on_progress(f"Connected to OWASP ZAP daemon v{version} at {self._active_base_url}")
         self.access_url(target_url)
         self.run_spider(target_url, on_progress=on_progress)
         self.wait_for_passive_scan(on_progress=on_progress)

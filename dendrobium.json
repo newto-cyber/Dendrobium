@@ -15,7 +15,11 @@
     "ascan_timeout": 300.0,
     "poll_interval": 2.0,
     "spider_max_children": 10,
-    "alert_page_size": 500
+    "alert_page_size": 500,
+    "auto_discover_local": true,
+    "local_config_path": "",
+    "fallback_ports": [8080, 8081, 8090],
+    "probe_timeout": 2.0
   },
   "storage": {
     "scans_dir": "scans"

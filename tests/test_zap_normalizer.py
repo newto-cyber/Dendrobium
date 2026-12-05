@@ -229,6 +229,63 @@ class TestZapNormalizerAndClient(unittest.TestCase):
             client_403.get_version()
         self.assertIn("--zap-api-key", str(ctx_403.exception))
 
+    def test_zap_client_auto_switches_fallback_port_and_respects_explicit_url_guardrail(
+        self,
+    ) -> None:
+        progress: list[str] = []
+        seen_urls: list[str] = []
+
+        def fake_get_8081(url: str, headers: dict[str, str], timeout: float) -> bytes:
+            seen_urls.append(url)
+            parsed = urllib.parse.urlparse(url)
+            if parsed.port == 8080:
+                raise urllib.error.URLError("Connection refused")
+            if parsed.path.endswith("/core/view/version/"):
+                return json.dumps({"version": "2.17.0"}).encode("utf-8")
+            if parsed.path.endswith("/core/action/accessUrl/"):
+                return json.dumps({"Result": "OK"}).encode("utf-8")
+            if parsed.path.endswith("/spider/action/scan/"):
+                return json.dumps({"scan": "1"}).encode("utf-8")
+            if parsed.path.endswith("/spider/view/status/"):
+                return json.dumps({"status": "100"}).encode("utf-8")
+            if parsed.path.endswith("/pscan/view/recordsToScan/"):
+                return json.dumps({"recordsToScan": "0"}).encode("utf-8")
+            if parsed.path.endswith("/ascan/action/scan/"):
+                return json.dumps({"scan": "2"}).encode("utf-8")
+            if parsed.path.endswith("/ascan/view/status/"):
+                return json.dumps({"status": "100"}).encode("utf-8")
+            if parsed.path.endswith("/core/view/alerts/"):
+                return json.dumps({"alerts": []}).encode("utf-8")
+            raise AssertionError(f"Unexpected path: {parsed.path}")
+
+        auto_cfg = ZapConfig(
+            base_url="http://127.0.0.1:8080",
+            fallback_ports=(8080, 8081, 8090),
+            allow_port_fallback=True,
+            poll_interval=0.0,
+        )
+        client = ZapClient(auto_cfg, http_get=fake_get_8081, sleep_fn=lambda _: None)
+        alerts = client.scan_target("http://localhost:3000", on_progress=progress.append)
+        self.assertEqual(alerts, [])
+        self.assertTrue(
+            any("Auto-switched to OWASP ZAP daemon at http://127.0.0.1:8081" in m for m in progress)
+        )
+        self.assertTrue(
+            any(u.startswith("http://127.0.0.1:8081/JSON/core/view/alerts/") for u in seen_urls)
+        )
+
+        # Explicit --zap-url disables fallback port switching
+        strict_cfg = ZapConfig(
+            base_url="http://127.0.0.1:8080",
+            fallback_ports=(8080, 8081, 8090),
+            allow_port_fallback=False,
+        )
+        strict_client = ZapClient(strict_cfg, http_get=fake_get_8081)
+        with self.assertRaises(ZapScannerError) as ctx:
+            strict_client.resolve_endpoint()
+        self.assertIn("http://127.0.0.1:8080", str(ctx.exception))
+        self.assertNotIn("8081", str(ctx.exception))
+
     def test_full_scan_expands_compliance_coverage_over_baseline(self) -> None:
         hardened_snap = PassiveTargetSnapshot(
             requested_url="https://secure.example.com",

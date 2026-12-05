@@ -6,11 +6,21 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
 from dendrobium.cli import main
-from dendrobium.config import SettingsError, load_settings
+from dendrobium.config import (
+    CredentialStoreError,
+    SettingsError,
+    clear_zap_credentials,
+    default_local_zap_config_paths,
+    discover_local_zap_config,
+    load_settings,
+    load_zap_credentials,
+    save_zap_credentials,
+)
 
 
 class TestSettingsConfiguration(unittest.TestCase):
@@ -79,6 +89,177 @@ class TestSettingsConfiguration(unittest.TestCase):
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 code = main(["--history", "--config", str(bad_cfg)])
             self.assertEqual(code, 2)
+
+    def test_discover_local_zap_config_v214_and_legacy_formats(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            v214_xml = Path(tmp) / "config_v214.xml"
+            v214_xml.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                "<config>\n"
+                "  <api><key>auto-key-8081</key><disablekey>false</disablekey></api>\n"
+                "  <network><localServers><mainProxy>"
+                "<address>localhost</address><port>8081</port>"
+                "</mainProxy></localServers></network>\n"
+                "</config>\n",
+                encoding="utf-8",
+            )
+            parsed = discover_local_zap_config(v214_xml)
+            self.assertIsNotNone(parsed)
+            assert parsed is not None
+            self.assertEqual(parsed.host, "127.0.0.1")
+            self.assertEqual(parsed.port, 8081)
+            self.assertEqual(parsed.api_key, "auto-key-8081")
+            self.assertFalse(parsed.disable_key)
+
+            legacy_xml = Path(tmp) / "config_legacy.xml"
+            legacy_xml.write_text(
+                "<config>"
+                "<api><key>ignored-key</key><disablekey>true</disablekey></api>"
+                "<proxy><ip>localhost</ip><port>8090</port></proxy>"
+                "</config>",
+                encoding="utf-8",
+            )
+            parsed_legacy = discover_local_zap_config(legacy_xml)
+            self.assertIsNotNone(parsed_legacy)
+            assert parsed_legacy is not None
+            self.assertEqual(parsed_legacy.host, "127.0.0.1")
+            self.assertEqual(parsed_legacy.port, 8090)
+            self.assertTrue(parsed_legacy.disable_key)
+
+            self.assertIsNone(discover_local_zap_config(Path(tmp) / "missing.xml"))
+
+    def test_load_settings_auto_fills_from_local_zap_config_and_respects_cli_overrides(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            zap_xml = Path(tmp) / "config.xml"
+            zap_xml.write_text(
+                "<config>"
+                "<api><key>discovered-api-key</key><disablekey>false</disablekey></api>"
+                "<network><localServers><mainProxy>"
+                "<address>localhost</address><port>8081</port>"
+                "</mainProxy></localServers></network>"
+                "</config>",
+                encoding="utf-8",
+            )
+            cfg_file = Path(tmp) / "dendrobium.json"
+            cfg_file.write_text(
+                json.dumps({"zap": {"local_config_path": str(zap_xml)}}),
+                encoding="utf-8",
+            )
+
+            auto_loaded = load_settings(cfg_file, env={}, auto_discover=False)
+            self.assertEqual(auto_loaded.zap.base_url, "http://127.0.0.1:8081")
+            self.assertEqual(auto_loaded.zap.api_key, "discovered-api-key")
+            self.assertTrue(auto_loaded.zap.allow_port_fallback)
+
+            explicit_cli = load_settings(
+                cfg_file,
+                zap_url="http://127.0.0.1:9090",
+                zap_api_key="manual-key",
+                env={},
+                auto_discover=False,
+            )
+            self.assertEqual(explicit_cli.zap.base_url, "http://127.0.0.1:9090")
+            self.assertEqual(explicit_cli.zap.api_key, "manual-key")
+            self.assertFalse(explicit_cli.zap.allow_port_fallback)
+
+    def test_save_load_and_clear_zap_credentials_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cred_file = Path(tmp) / "store" / "credentials.json"
+            secret_key = "mdtcsa1bdsh42fmn290s3gi3g8"
+            saved_path, protection = save_zap_credentials(
+                secret_key,
+                base_url="http://127.0.0.1:8081/",
+                path=cred_file,
+            )
+            self.assertEqual(saved_path, cred_file)
+            raw_text = cred_file.read_text(encoding="utf-8")
+            if sys.platform == "win32":
+                self.assertEqual(protection, "windows-dpapi")
+                self.assertNotIn(secret_key, raw_text)
+            else:
+                self.assertEqual(protection, "file-permissions")
+
+            loaded = load_zap_credentials(path=cred_file)
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertEqual(loaded.api_key, secret_key)
+            self.assertEqual(loaded.base_url, "http://127.0.0.1:8081")
+            self.assertEqual(loaded.protection, protection)
+
+            removed_path, removed = clear_zap_credentials(path=cred_file)
+            self.assertEqual(removed_path, cred_file)
+            self.assertTrue(removed)
+            self.assertIsNone(load_zap_credentials(path=cred_file))
+
+            _, removed_again = clear_zap_credentials(path=cred_file)
+            self.assertFalse(removed_again)
+
+            with self.assertRaises(CredentialStoreError):
+                save_zap_credentials("   ", path=cred_file)
+
+    def test_stored_credentials_precedence_and_port_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            zap_xml = Path(tmp) / "config.xml"
+            zap_xml.write_text(
+                "<config><api><key>xml-key</key><disablekey>false</disablekey></api></config>",
+                encoding="utf-8",
+            )
+            cfg_file = Path(tmp) / "dendrobium.json"
+            cfg_file.write_text(
+                json.dumps({"zap": {"local_config_path": str(zap_xml)}}),
+                encoding="utf-8",
+            )
+            cred_file = Path(tmp) / "credentials.json"
+            save_zap_credentials(
+                "stored-secret-key",
+                base_url="http://127.0.0.1:8081",
+                path=cred_file,
+            )
+
+            from_creds = load_settings(
+                cfg_file,
+                env={},
+                auto_discover=False,
+                credentials_path=cred_file,
+            )
+            self.assertEqual(from_creds.zap.api_key, "stored-secret-key")
+            self.assertEqual(from_creds.zap.base_url, "http://127.0.0.1:8081")
+            self.assertTrue(from_creds.zap.allow_port_fallback)
+
+            from_env = load_settings(
+                cfg_file,
+                env={"DENDROBIUM_ZAP_API_KEY": "env-key"},
+                auto_discover=False,
+                credentials_path=cred_file,
+            )
+            self.assertEqual(from_env.zap.api_key, "env-key")
+
+            from_cli = load_settings(
+                cfg_file,
+                zap_api_key="cli-override-key",
+                env={"DENDROBIUM_ZAP_API_KEY": "env-key"},
+                auto_discover=False,
+                credentials_path=cred_file,
+            )
+            self.assertEqual(from_cli.zap.api_key, "cli-override-key")
+
+    def test_default_local_zap_config_paths_win32_includes_appdata_and_userprofile(self) -> None:
+        paths = default_local_zap_config_paths(
+            env={
+                "APPDATA": r"C:\Users\tester\AppData\Roaming",
+                "USERPROFILE": r"C:\Users\tester",
+            },
+            platform="win32",
+        )
+        self.assertEqual(
+            paths,
+            (
+                Path(r"C:\Users\tester\AppData\Roaming") / "OWASP ZAP" / "config.xml",
+                Path(r"C:\Users\tester") / "OWASP ZAP" / "config.xml",
+            ),
+        )
 
 
 if __name__ == "__main__":
