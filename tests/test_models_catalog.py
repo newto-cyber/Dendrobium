@@ -29,6 +29,9 @@ class TestTechnicalCWECatalog(unittest.TestCase):
     def test_catalog_loads_compiled_v2_database(self) -> None:
         self.assertEqual(self.catalog.schema_version, "2.0")
         self.assertEqual(len(self.catalog.native_checks), 15)
+        self.assertEqual(len(self.catalog.active_checks), 7)
+        self.assertEqual(len(self.catalog.get_checks_for_mode("baseline")), 15)
+        self.assertEqual(len(self.catalog.get_checks_for_mode("full")), 22)
         self.assertGreater(len(self.catalog.zap_rules), 500)
         self.assertGreater(len(self.catalog.all_cwe_ids), 200)
 
@@ -36,9 +39,9 @@ class TestTechnicalCWECatalog(unittest.TestCase):
         full_wstg = self.catalog.get_wstg_ids_for_mode("full")
         self.assertGreater(len(full_wstg), len(baseline_wstg))
 
-    def test_all_native_checks_match_wstg_v42_and_cwe(self) -> None:
+    def test_all_curated_checks_match_wstg_v42_and_cwe(self) -> None:
         wstg_tests = self.catalog.wstg_tests
-        for chk in self.catalog.native_checks:
+        for chk in self.catalog.all_checks:
             self.assertRegex(chk.wstg_id, WSTG_PATTERN)
             self.assertIn(chk.wstg_id, wstg_tests)
             self.assertRegex(chk.cwe_id, CWE_PATTERN)
@@ -116,10 +119,10 @@ class TestTechnicalCWECatalog(unittest.TestCase):
         if self.catalog.get_cwe("CWE-564") is not None:
             self.assertEqual(self.catalog.resolve_wstg_for_cwe("CWE-564"), "WSTG-INPV-05")
 
-    def test_every_native_check_maps_to_all_three_compliance_frameworks(self) -> None:
+    def test_every_curated_check_maps_to_all_three_compliance_frameworks(self) -> None:
         cwe_mappings = self.mappings["cwe_mappings"]
         overrides = self.mappings["check_overrides"]
-        for chk in self.catalog.native_checks:
+        for chk in self.catalog.all_checks:
             cwe_entry = cwe_mappings.get(chk.cwe_id, {})
             chk_extra = overrides.get(chk.check_id, {})
             for fw in ("asvs", "pci_dss", "iso27001"):

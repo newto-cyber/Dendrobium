@@ -76,6 +76,33 @@ class ZapRuleDefinition:
     critical_eligible: bool = False
 
 
+def _parse_technical_checks(
+    raw_items: list[dict[str, Any]],
+    default_scope: ScanMode,
+) -> list[TechnicalCheck]:
+    return [
+        TechnicalCheck(
+            check_id=str(item["check_id"]),
+            module=str(item.get("module", "")),
+            scan_scope=item.get("scan_scope", default_scope),
+            wstg_id=str(item["wstg_id"]),
+            wstg_name=str(item.get("wstg_name", "")),
+            wstg_category=str(item["wstg_category"]),
+            cwe_id=str(item["cwe_id"]),
+            title=str(item["title"]),
+            default_severity=item["default_severity"],
+            default_remediation=str(item["default_remediation"]),
+            escalations=tuple(
+                (str(esc["condition"]), esc["severity"]) for esc in item.get("escalations", [])
+            ),
+            zap_alert_ids=tuple(
+                str(pid) for pid in item.get("zap_alert_ids", item.get("zap_plugin_ids", []))
+            ),
+        )
+        for item in raw_items
+    ]
+
+
 class TechnicalCWECatalog:
     """In-memory index over technical_cwe_db.json for baseline and ZAP normalizer lookups."""
 
@@ -87,17 +114,20 @@ class TechnicalCWECatalog:
         cwe_definitions: dict[str, CWEDefinition],
         native_checks: list[TechnicalCheck],
         zap_rules: list[ZapRuleDefinition],
+        active_checks: list[TechnicalCheck] | None = None,
     ) -> None:
         self.schema_version = schema_version
         self._wstg_tests: dict[str, str] = dict(wstg_tests)
         self._severity_model: dict[str, Any] = dict(severity_model)
         self._cwe_by_id: dict[str, CWEDefinition] = dict(cwe_definitions)
+        self._native_checks: tuple[TechnicalCheck, ...] = tuple(native_checks)
+        self._active_checks: tuple[TechnicalCheck, ...] = tuple(active_checks or ())
         self._checks_by_id: dict[str, TechnicalCheck] = {}
         self._native_by_zap_plugin: dict[str, TechnicalCheck] = {}
         self._zap_by_ref: dict[str, ZapRuleDefinition] = {}
         self._zap_by_plugin: dict[str, list[ZapRuleDefinition]] = {}
 
-        for check in native_checks:
+        for check in (*self._native_checks, *self._active_checks):
             if check.check_id in self._checks_by_id:
                 raise ValueError(f"Duplicate check_id in catalog: {check.check_id}")
             if check.cwe_id not in self._cwe_by_id:
@@ -105,6 +135,8 @@ class TechnicalCWECatalog:
                     f"Check '{check.check_id}' references undefined CWE '{check.cwe_id}'"
                 )
             self._checks_by_id[check.check_id] = check
+
+        for check in self._native_checks:
             for plugin_id in check.zap_alert_ids:
                 if plugin_id in self._native_by_zap_plugin:
                     existing = self._native_by_zap_plugin[plugin_id].check_id
@@ -131,27 +163,14 @@ class TechnicalCWECatalog:
             )
             for cwe_id, meta in raw.get("cwe_catalog", {}).items()
         }
-        native_checks = [
-            TechnicalCheck(
-                check_id=str(item["check_id"]),
-                module=str(item.get("module", "")),
-                scan_scope=item.get("scan_scope", "baseline"),
-                wstg_id=str(item["wstg_id"]),
-                wstg_name=str(item.get("wstg_name", "")),
-                wstg_category=str(item["wstg_category"]),
-                cwe_id=str(item["cwe_id"]),
-                title=str(item["title"]),
-                default_severity=item["default_severity"],
-                default_remediation=str(item["default_remediation"]),
-                escalations=tuple(
-                    (str(esc["condition"]), esc["severity"]) for esc in item.get("escalations", [])
-                ),
-                zap_alert_ids=tuple(
-                    str(pid) for pid in item.get("zap_alert_ids", item.get("zap_plugin_ids", []))
-                ),
-            )
-            for item in raw.get("native_checks", raw.get("checks", []))
-        ]
+        native_checks = _parse_technical_checks(
+            raw.get("native_checks", raw.get("checks", [])),
+            default_scope="baseline",
+        )
+        active_checks = _parse_technical_checks(
+            raw.get("active_checks", []),
+            default_scope="full",
+        )
         zap_rules = [
             ZapRuleDefinition(
                 alert_ref=str(r["alert_ref"]),
@@ -176,15 +195,20 @@ class TechnicalCWECatalog:
             cwe_definitions=cwe_defs,
             native_checks=native_checks,
             zap_rules=zap_rules,
+            active_checks=active_checks,
         )
 
     @property
     def native_checks(self) -> tuple[TechnicalCheck, ...]:
-        return tuple(self._checks_by_id.values())
+        return self._native_checks
+
+    @property
+    def active_checks(self) -> tuple[TechnicalCheck, ...]:
+        return self._active_checks
 
     @property
     def all_checks(self) -> tuple[TechnicalCheck, ...]:
-        return self.native_checks
+        return self._native_checks + self._active_checks
 
     @property
     def zap_rules(self) -> tuple[ZapRuleDefinition, ...]:
@@ -284,17 +308,21 @@ class TechnicalCWECatalog:
         return base_sev
 
     def get_checks_for_mode(self, mode: ScanMode) -> tuple[TechnicalCheck, ...]:
-        """Return native checks executed for a scan mode."""
-        if mode in ("baseline", "full"):
-            return self.native_checks
+        """Return checks covered for a scan mode ('baseline' or 'full')."""
+        if mode == "baseline":
+            return self._native_checks
+        if mode == "full":
+            return self.all_checks
         raise ValueError(f"Unsupported scan mode: {mode}")
 
     def get_wstg_ids_for_mode(self, mode: ScanMode) -> list[str]:
         """Return ordered unique WSTG IDs covered by 'baseline' or 'full' mode."""
         seen: dict[str, None] = {}
-        for chk in self.native_checks:
+        for chk in self._native_checks:
             seen.setdefault(chk.wstg_id, None)
         if mode == "full":
+            for chk in self._active_checks:
+                seen.setdefault(chk.wstg_id, None)
             for rule in self._zap_by_ref.values():
                 for wid in rule.wstg_ids:
                     seen.setdefault(wid, None)
