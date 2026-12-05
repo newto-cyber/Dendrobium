@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,10 +12,11 @@ from unittest.mock import patch
 
 from dendrobium import __version__
 from dendrobium.cli import build_parser, main, validate_args
+from dendrobium.config import load_zap_credentials
 from dendrobium.models import ScanArtifact, ScanMetadata, load_catalog
 from dendrobium.reporting.console import BANNER
 from dendrobium.scanner.baseline.probe import ScanConnectionError
-from dendrobium.scanner.zap.client import ZapScannerError
+from dendrobium.scanner.zap.client import ZapAuthError, ZapScannerError
 from dendrobium.storage.store import ScanStore
 
 
@@ -172,13 +174,107 @@ class TestCLI(unittest.TestCase):
             ["-b", "https://example.com", "--zap-url", "http://127.0.0.1:8080"]
         )
         self.assertEqual(code_no_f, 2)
-        self.assertIn("only be used with --full (-f)", err_no_f)
+        self.assertIn("only be used with --full (-f) or --save-zap-key", err_no_f)
 
         code_bad_url, _, err_bad_url = self._run_cli(
             ["-f", "https://example.com", "--zap-url", "localhost:8080"]
         )
         self.assertEqual(code_bad_url, 2)
         self.assertIn("Invalid --zap-url", err_bad_url)
+
+    def test_save_and_clear_zap_key_cli_flows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cred_file = Path(tmp) / "credentials.json"
+            with patch.dict(os.environ, {"DENDROBIUM_CREDENTIALS_PATH": str(cred_file)}):
+                code_save, out_save, err_save = self._run_cli(
+                    [
+                        "--save-zap-key",
+                        "--zap-api-key",
+                        "saved-cli-key",
+                        "--zap-url",
+                        "http://127.0.0.1:8081",
+                    ]
+                )
+                self.assertEqual(code_save, 0)
+                self.assertEqual(err_save, "")
+                self.assertIn("Saved OWASP ZAP API key securely", out_save)
+                self.assertNotIn("saved-cli-key", out_save)
+
+                loaded = load_zap_credentials(path=cred_file)
+                self.assertIsNotNone(loaded)
+                assert loaded is not None
+                self.assertEqual(loaded.api_key, "saved-cli-key")
+                self.assertEqual(loaded.base_url, "http://127.0.0.1:8081")
+
+                with patch("dendrobium.cli.getpass.getpass", return_value="prompted-cli-key"):
+                    code_prompt, out_prompt, err_prompt = self._run_cli(["--save-zap-key"])
+                self.assertEqual(code_prompt, 0)
+                self.assertEqual(err_prompt, "")
+                self.assertIn("Saved OWASP ZAP API key securely", out_prompt)
+                loaded_prompted = load_zap_credentials(path=cred_file)
+                self.assertIsNotNone(loaded_prompted)
+                assert loaded_prompted is not None
+                self.assertEqual(loaded_prompted.api_key, "prompted-cli-key")
+
+                code_clear, out_clear, err_clear = self._run_cli(["--clear-zap-key"])
+                self.assertEqual(code_clear, 0)
+                self.assertEqual(err_clear, "")
+                self.assertIn("Removed saved OWASP ZAP credentials", out_clear)
+                self.assertFalse(cred_file.exists())
+
+    def test_rejects_invalid_save_clear_zap_key_combinations(self) -> None:
+        code_both, _, err_both = self._run_cli(["--save-zap-key", "--clear-zap-key"])
+        self.assertEqual(code_both, 2)
+        self.assertIn("Cannot combine --save-zap-key and --clear-zap-key", err_both)
+
+        code_clear_full, _, err_clear_full = self._run_cli(
+            ["--clear-zap-key", "-f", "https://example.com"]
+        )
+        self.assertEqual(code_clear_full, 2)
+        self.assertIn("--clear-zap-key cannot be combined", err_clear_full)
+
+        code_save_base, _, err_save_base = self._run_cli(
+            ["--save-zap-key", "-b", "https://example.com"]
+        )
+        self.assertEqual(code_save_base, 2)
+        self.assertIn("--save-zap-key can only run standalone", err_save_base)
+
+    def test_full_scan_zap_auth_error_prompts_saves_and_retries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ScanStore(Path(tmp) / "scans")
+            cred_file = Path(tmp) / "credentials.json"
+            sample = self._sample_artifact("20261205-230000-retry1")
+            seen_keys: list[str] = []
+
+            def fake_run_full_scan(
+                target_url: str,
+                *,
+                settings: object,
+                zap_config: object,
+                on_progress: object = None,
+            ) -> ScanArtifact:
+                seen_keys.append(getattr(zap_config, "api_key", ""))
+                if len(seen_keys) == 1:
+                    raise ZapAuthError("OWASP ZAP rejected the API request (HTTP 403).")
+                return sample
+
+            with (
+                patch.dict(os.environ, {"DENDROBIUM_CREDENTIALS_PATH": str(cred_file)}),
+                patch("dendrobium.cli.run_full_scan", side_effect=fake_run_full_scan),
+                patch("dendrobium.cli.sys.stdin.isatty", return_value=True),
+                patch("dendrobium.cli.getpass.getpass", return_value="recovered-zap-key"),
+            ):
+                code, out, err = self._run_cli(["-f", "https://example.com"], store=store)
+
+            self.assertEqual(code, 0)
+            self.assertIn("HTTP 403", err)
+            self.assertIn("Saved OWASP ZAP API key securely", out)
+            self.assertIn("Scan Summary (20261205-230000-retry1)", out)
+            self.assertEqual(seen_keys[1], "recovered-zap-key")
+            loaded = load_zap_credentials(path=cred_file)
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertEqual(loaded.api_key, "recovered-zap-key")
 
     def test_standalone_compliance_latest_loads_saved_scan(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

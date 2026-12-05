@@ -55,12 +55,14 @@ Flags can be combined for single-command workflows or used independently to revi
 | | `--framework <name>` | Scope compliance scoring (`all`, `asvs`, `pci-dss`, `iso27001`). Default: `all`. |
 | | `--latest` | Target the most recent saved scan when running `-c`. |
 | | `--history` | List previously saved scans (`scan_id`, timestamp, target, mode). |
-| | `--zap-url <url>` | Override OWASP ZAP daemon URL for `-f` mode. |
-| | `--zap-api-key <key>` | Override OWASP ZAP API key for `-f` mode. |
+| | `--zap-url <url>` | Override OWASP ZAP daemon URL for `-f` mode or `--save-zap-key`. |
+| | `--zap-api-key <key>` | Override OWASP ZAP API key for `-f` mode or `--save-zap-key`. |
+| | `--save-zap-key` | Securely store the OWASP ZAP API key for future `-f` scans. |
+| | `--clear-zap-key` | Remove the saved OWASP ZAP API key from local storage. |
 
 ### Configuration (`dendrobium.json`)
 
-All timeouts, redirect caps, HSTS thresholds, ZAP daemon URLs/polling intervals/page sizes, and storage paths are configurable via `dendrobium.json` (or `--config <path>`) and `DENDROBIUM_*` environment variables (in precedence order: packaged defaults < `dendrobium.json` < `DENDROBIUM_*` env vars < CLI flags).
+All timeouts, redirect caps, HSTS thresholds, ZAP daemon URLs/polling intervals/page sizes, and storage paths are configurable via `dendrobium.json` (or `--config <path>`) and `DENDROBIUM_*` environment variables (in precedence order: packaged defaults < `dendrobium.json` < local OWASP ZAP `config.xml` < saved credentials < `DENDROBIUM_*` env vars < CLI flags). When `--zap-url` and `--zap-api-key` are omitted, `-f` mode checks saved credentials (stored at `%LOCALAPPDATA%\Dendrobium\credentials.json` using Windows DPAPI encryption, or `~/.dendrobium/credentials.json` with `0600` permissions on POSIX), reads local OWASP ZAP `config.xml`, and probes `fallback_ports` (`8080`, `8081`, `8090`).
 
 ### OWASP ZAP Daemon Setup (for `-f` Full Scan)
 
@@ -75,6 +77,7 @@ docker run -d -u zap -p 8080:8080 ghcr.io/zaproxy/zaproxy:stable zap.sh -daemon 
 Run a scan without compliance scoring:
 
 ```bash
+dendrobium --save-zap-key
 dendrobium -b https://example.com
 dendrobium -f https://example.com
 dendrobium -bv https://example.com
