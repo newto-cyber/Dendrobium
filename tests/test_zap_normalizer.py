@@ -1,1 +1,276 @@
-"""Tests for OWASP ZAP alert normalization to CWE."""
+"""Tests for OWASP ZAP REST client, alert normalization, and full-scan compliance."""
+
+from __future__ import annotations
+
+import io
+import json
+import unittest
+import urllib.error
+import urllib.parse
+
+from dendrobium.compliance import evaluate_compliance
+from dendrobium.models import load_catalog
+from dendrobium.scanner.baseline.probe import PassiveTargetSnapshot, TLSHandshakeInfo
+from dendrobium.scanner.runner import run_baseline_scan, run_full_scan
+from dendrobium.scanner.zap.client import ZapClient, ZapConfig, ZapScannerError
+from dendrobium.scanner.zap.normalizer import normalize_zap_alerts
+
+
+class TestZapNormalizerAndClient(unittest.TestCase):
+    def setUp(self) -> None:
+        self.catalog = load_catalog()
+
+    def test_normalizer_deduplicates_consolidates_promotes_critical_and_synthesizes_passes(
+        self,
+    ) -> None:
+        raw_alerts = [
+            # Covered by native CONF-HSTS -> should be deduplicated
+            {
+                "pluginId": "10035",
+                "alertRef": "10035-1",
+                "name": "Strict-Transport-Security Header Not Set",
+                "risk": "Low",
+                "confidence": "High",
+                "cweid": "319",
+                "url": "https://example.com/",
+            },
+            # False positive -> should be ignored
+            {
+                "pluginId": "90020",
+                "name": "Remote OS Command Injection",
+                "risk": "High",
+                "confidence": "False Positive",
+                "cweid": "78",
+                "url": "https://example.com/ping",
+            },
+            # SQLi High + High confidence -> promoted to critical
+            {
+                "pluginId": "40018",
+                "alertRef": "40018",
+                "name": "SQL Injection",
+                "risk": "High",
+                "confidence": "High",
+                "cweid": "89",
+                "method": "POST",
+                "url": "https://example.com/login",
+                "param": "username",
+                "evidence": "SQL syntax error",
+                "solution": "<p>Use <b>prepared statements</b> &amp; parameterized queries.</p>",
+                "tags": {"WSTG-v42-INPV-05": "https://owasp.org/wstg"},
+            },
+            # Reflected XSS across 3 URLs -> consolidated into 1 finding
+            {
+                "pluginId": "40012",
+                "alertRef": "40012",
+                "name": "Cross Site Scripting (Reflected)",
+                "riskcode": "3",
+                "riskdesc": "High (Medium)",
+                "cweid": "79",
+                "method": "GET",
+                "url": "https://example.com/search?q=1",
+                "param": "q",
+                "solution": "<p>Encode output.</p>",
+            },
+            {
+                "pluginId": "40012",
+                "alertRef": "40012",
+                "name": "Cross Site Scripting (Reflected)",
+                "risk": "High",
+                "confidence": "Medium",
+                "cweid": "79",
+                "method": "GET",
+                "url": "https://example.com/profile?tab=1",
+                "param": "tab",
+                "solution": "<p>Encode output.</p>",
+            },
+            {
+                "pluginId": "40012",
+                "alertRef": "40012",
+                "name": "Cross Site Scripting (Reflected)",
+                "risk": "High",
+                "confidence": "Medium",
+                "cweid": "79",
+                "method": "GET",
+                "url": "https://example.com/help?topic=1",
+                "param": "topic",
+                "solution": "<p>Encode output.</p>",
+            },
+            # Informational alert -> status='info'
+            {
+                "pluginId": "10027",
+                "name": "Information Disclosure - Suspicious Comments",
+                "risk": "Informational",
+                "confidence": "Medium",
+                "cweid": "615",
+                "url": "https://example.com/app.js",
+            },
+        ]
+
+        findings = normalize_zap_alerts(raw_alerts, catalog=self.catalog)
+        by_check = {f.check_id: f for f in findings if f.check_id}
+
+        # Native HSTS and False Positive Command Injection were skipped
+        self.assertNotIn("ZAP-10035-1", by_check)
+        self.assertNotIn("ZAP-90020", by_check)
+
+        # SQLi promoted to critical and HTML stripped from remediation
+        sqli = by_check["ZAP-40018"]
+        self.assertEqual(sqli.status, "fail")
+        self.assertEqual(sqli.severity, "critical")
+        self.assertEqual(sqli.wstg_id, "WSTG-INPV-05")
+        self.assertEqual(sqli.cwe_id, "CWE-89")
+        self.assertEqual(sqli.remediation, "Use prepared statements & parameterized queries.")
+
+        # XSS consolidated with [+1 more instance(s)]
+        xss = by_check["ZAP-40012"]
+        self.assertEqual(xss.status, "fail")
+        self.assertEqual(xss.severity, "high")
+        self.assertIn("[+1 more instance(s)]", xss.evidence)
+
+        # Info finding preserved as status='info'
+        info_finding = by_check["ZAP-10027"]
+        self.assertEqual(info_finding.status, "info")
+        self.assertEqual(info_finding.severity, "info")
+
+        # Clean active passes: SQLi and XSS failed so ACT-SQLI & ACT-XSS must NOT pass,
+        # while ACT-CMDI, ACT-XXE, ACT-PATH-TRAVERSAL, ACT-CSRF, ACT-SENSITIVE-FILES pass!
+        self.assertNotIn("ACT-SQLI", by_check)
+        self.assertNotIn("ACT-XSS", by_check)
+        for clean_id in (
+            "ACT-CMDI",
+            "ACT-XXE",
+            "ACT-PATH-TRAVERSAL",
+            "ACT-CSRF",
+            "ACT-SENSITIVE-FILES",
+        ):
+            self.assertIn(clean_id, by_check)
+            self.assertEqual(by_check[clean_id].status, "pass")
+            self.assertEqual(by_check[clean_id].source, "zap")
+
+    def test_zap_client_workflow_api_key_header_and_timeout_stop(self) -> None:
+        seen_urls: list[str] = []
+        seen_headers: list[dict[str, str]] = []
+        spider_polls = iter(["45", "100"])
+        pscan_polls = iter(["2", "0", "0"])
+        ascan_polls = iter(["30", "60", "60", "60", "60"])
+        clock_ticks = iter([0.0, 1.0, 2.0, 10.0, 11.0, 12.0, 30.0, 40.0, 50.0, 60.0])
+
+        def fake_get(url: str, headers: dict[str, str], timeout: float) -> bytes:
+            seen_urls.append(url)
+            seen_headers.append(dict(headers))
+            path = urllib.parse.urlparse(url).path
+            if path.endswith("/core/view/version/"):
+                return json.dumps({"version": "2.15.0"}).encode("utf-8")
+            if path.endswith("/core/action/accessUrl/"):
+                return json.dumps({"Result": "OK"}).encode("utf-8")
+            if path.endswith("/spider/action/scan/"):
+                return json.dumps({"scan": "1"}).encode("utf-8")
+            if path.endswith("/spider/view/status/"):
+                return json.dumps({"status": next(spider_polls)}).encode("utf-8")
+            if path.endswith("/pscan/view/recordsToScan/"):
+                return json.dumps({"recordsToScan": next(pscan_polls)}).encode("utf-8")
+            if path.endswith("/ascan/action/scan/"):
+                return json.dumps({"scan": "7"}).encode("utf-8")
+            if path.endswith("/ascan/view/status/"):
+                return json.dumps({"status": next(ascan_polls)}).encode("utf-8")
+            if path.endswith("/ascan/action/stop/"):
+                return json.dumps({"Result": "OK"}).encode("utf-8")
+            if path.endswith("/core/view/alerts/"):
+                return json.dumps(
+                    {"alerts": [{"pluginId": "40018", "risk": "High", "cweid": "89"}]}
+                ).encode("utf-8")
+            raise AssertionError(f"Unexpected ZAP endpoint: {path}")
+
+        cfg = ZapConfig(
+            base_url="http://127.0.0.1:8090",
+            api_key="super-secret-zap-key",
+            spider_timeout=30.0,
+            pscan_timeout=30.0,
+            ascan_timeout=15.0,
+            poll_interval=0.0,
+        )
+        progress_msgs: list[str] = []
+        client = ZapClient(
+            cfg,
+            http_get=fake_get,
+            sleep_fn=lambda _: None,
+            clock_fn=lambda: next(clock_ticks),
+        )
+        alerts = client.scan_target("https://example.com/app", on_progress=progress_msgs.append)
+
+        self.assertEqual(len(alerts), 1)
+        # API key sent strictly via header, never in URL query string
+        self.assertTrue(all("super-secret-zap-key" not in u for u in seen_urls))
+        self.assertTrue(all(h.get("X-ZAP-API-Key") == "super-secret-zap-key" for h in seen_headers))
+        # Active scan hit deadline and called /ascan/action/stop/
+        self.assertTrue(any("/ascan/action/stop/" in u for u in seen_urls))
+        self.assertTrue(any("v2.15.0" in m for m in progress_msgs))
+
+    def test_zap_client_raises_clear_errors_on_unreachable_or_403(self) -> None:
+        def fail_conn(url: str, headers: dict[str, str], timeout: float) -> bytes:
+            raise urllib.error.URLError("Connection refused")
+
+        client = ZapClient(ZapConfig(base_url="http://127.0.0.1:8080"), http_get=fail_conn)
+        with self.assertRaises(ZapScannerError) as ctx:
+            client.get_version()
+        self.assertIn("Unable to reach OWASP ZAP daemon", str(ctx.exception))
+
+        def fail_auth(url: str, headers: dict[str, str], timeout: float) -> bytes:
+            raise urllib.error.HTTPError(
+                url,
+                403,
+                "Forbidden",
+                None,
+                io.BytesIO(b'{"code":"bad_api_key"}'),  # type: ignore[arg-type]
+            )
+
+        client_403 = ZapClient(ZapConfig(api_key="wrong"), http_get=fail_auth)
+        with self.assertRaises(ZapScannerError) as ctx_403:
+            client_403.get_version()
+        self.assertIn("--zap-api-key", str(ctx_403.exception))
+
+    def test_full_scan_expands_compliance_coverage_over_baseline(self) -> None:
+        hardened_snap = PassiveTargetSnapshot(
+            requested_url="https://secure.example.com",
+            final_url="https://secure.example.com/",
+            status_code=200,
+            headers={
+                "Server": "cloudflare",
+                "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+                "Content-Security-Policy": "default-src 'self'; script-src 'self'; frame-ancestors 'none'",
+                "X-Frame-Options": "DENY",
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+            },
+            raw_set_cookies=("sess=redacted; Secure; HttpOnly; SameSite=Strict",),
+            tls_info=TLSHandshakeInfo(
+                host="secure.example.com",
+                port=443,
+                protocol_version="TLSv1.3",
+                cipher_name="TLS_AES_256_GCM_SHA384",
+                cipher_bits=256,
+                cert_valid=True,
+            ),
+        )
+        base_artifact = run_baseline_scan(
+            "https://secure.example.com", snapshot=hardened_snap, catalog=self.catalog
+        )
+        full_artifact = run_full_scan(
+            "https://secure.example.com",
+            snapshot=hardened_snap,
+            raw_zap_alerts=[],
+            catalog=self.catalog,
+        )
+
+        self.assertEqual(full_artifact.scan_metadata.scan_mode, "full")
+        base_comp = evaluate_compliance(base_artifact, framework="all")
+        full_comp = evaluate_compliance(full_artifact, framework="all")
+
+        self.assertEqual(full_comp.overall_readiness_score, 100.0)
+        base_passed = sum(fw.passed_controls for fw in base_comp.frameworks)
+        full_passed = sum(fw.passed_controls for fw in full_comp.frameworks)
+        self.assertGreater(full_passed, base_passed)
+
+
+if __name__ == "__main__":
+    unittest.main()
