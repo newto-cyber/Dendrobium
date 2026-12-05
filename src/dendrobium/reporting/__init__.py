@@ -3,6 +3,7 @@
 from dendrobium.reporting.console import (
     BANNER,
     print_banner,
+    print_compliance_report,
     print_error,
     print_history,
     print_info,
@@ -15,6 +16,7 @@ __all__ = [
     "BANNER",
     "export_artifact",
     "print_banner",
+    "print_compliance_report",
     "print_error",
     "print_history",
     "print_info",

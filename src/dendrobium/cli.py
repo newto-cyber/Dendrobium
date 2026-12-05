@@ -11,8 +11,10 @@ from typing import Literal
 from urllib.parse import urlparse
 
 from dendrobium import __version__
+from dendrobium.compliance.evaluator import evaluate_compliance
 from dendrobium.reporting.console import (
     print_banner,
+    print_compliance_report,
     print_error,
     print_history,
     print_info,
@@ -259,12 +261,14 @@ def dispatch(config: CLIConfig, *, store: ScanStore | None = None) -> int:
         saved_path = active_store.save(artifact)
         print_scan_summary(artifact, saved_path, verbose=config.verbose)
 
-        if config.output_path is not None:
-            export_artifact(artifact, config.output_path)
-            print_info(f"Exported report to {config.output_path}")
-
+        compliance_report = None
         if config.run_compliance:
-            print_info(f"Compliance evaluation queued post-scan (framework: {config.framework})")
+            compliance_report = evaluate_compliance(artifact, framework=config.framework)
+            print_compliance_report(compliance_report, verbose=config.verbose)
+
+        if config.output_path is not None:
+            export_artifact(artifact, config.output_path, compliance_report=compliance_report)
+            print_info(f"Exported report to {config.output_path}")
         return 0
 
     if config.mode == "full":
@@ -294,8 +298,11 @@ def dispatch(config: CLIConfig, *, store: ScanStore | None = None) -> int:
             f"Loaded scan '{artifact.scan_metadata.scan_id}' ({artifact.scan_metadata.target})",
             config.verbose,
         )
+        compliance_report = evaluate_compliance(artifact, framework=config.framework)
+        print_compliance_report(compliance_report, verbose=config.verbose)
         if config.output_path is not None:
-            print_info(f"Report export destination: {config.output_path}")
+            export_artifact(artifact, config.output_path, compliance_report=compliance_report)
+            print_info(f"Exported report to {config.output_path}")
         return 0
 
     return 0

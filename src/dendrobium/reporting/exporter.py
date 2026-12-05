@@ -6,6 +6,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
+from dendrobium.compliance.evaluator import ComplianceReport
 from dendrobium.models.scan import ScanArtifact
 
 _SEVERITY_RANK: dict[str, int] = {
@@ -17,8 +18,12 @@ _SEVERITY_RANK: dict[str, int] = {
 }
 
 
-def render_markdown_report(artifact: ScanArtifact) -> str:
-    """Format a ScanArtifact as a standalone Markdown report."""
+def render_markdown_report(
+    artifact: ScanArtifact,
+    *,
+    compliance_report: ComplianceReport | None = None,
+) -> str:
+    """Format a ScanArtifact (and optional ComplianceReport) as Markdown."""
     meta = artifact.scan_metadata
     failed = sorted(
         (f for f in artifact.findings if f.status == "fail"),
@@ -49,9 +54,50 @@ def render_markdown_report(artifact: ScanArtifact) -> str:
         f"- **Passed:** {len(passed)}",
         f"- **Not Applicable:** {len(not_applicable)}",
         "",
-        "## Failed Findings",
-        "",
     ]
+
+    if compliance_report is not None:
+        overall_str = (
+            f"{compliance_report.overall_readiness_score:.1f}%"
+            if compliance_report.overall_readiness_score is not None
+            else "N/A"
+        )
+        lines.extend(
+            [
+                "## Compliance Readiness",
+                "",
+                f"- **Overall Readiness Score:** `{overall_str}`",
+                "",
+                "| Framework | Readiness Score | Passed | Failed | Untested |",
+                "| :--- | :--- | ---: | ---: | ---: |",
+            ]
+        )
+        for fw in compliance_report.frameworks:
+            fw_score = f"{fw.readiness_score:.1f}%" if fw.readiness_score is not None else "N/A"
+            lines.append(
+                f"| {fw.name} {fw.version} | `{fw_score}` | {fw.passed_controls} | "
+                f"{fw.failed_controls} | {fw.untested_controls} |"
+            )
+        lines.append("")
+
+        for fw in compliance_report.frameworks:
+            if not fw.failed_gaps:
+                continue
+            lines.extend(
+                [
+                    f"### {fw.name} {fw.version} Gaps",
+                    "",
+                    "| Control | CWEs | Description |",
+                    "| :--- | :--- | :--- |",
+                ]
+            )
+            for gap in sorted(fw.failed_gaps, key=lambda g: (-g.weight, g.control_id)):
+                cwes = ", ".join(f"`{c}`" for c in sorted({f.cwe_id for f in gap.failing_findings}))
+                safe_desc = gap.description.replace("|", "\\|")
+                lines.append(f"| `{gap.control_id}` | {cwes} | {safe_desc} |")
+            lines.append("")
+
+    lines.extend(["## Failed Findings", ""])
 
     if not failed:
         lines.append("No failing controls detected.")
@@ -91,14 +137,22 @@ def render_markdown_report(artifact: ScanArtifact) -> str:
     return "\n".join(lines)
 
 
-def export_artifact(artifact: ScanArtifact, output_path: Path) -> Path:
-    """Write a ScanArtifact to output_path as JSON (.json) or Markdown (.md/.markdown)."""
+def export_artifact(
+    artifact: ScanArtifact,
+    output_path: Path,
+    *,
+    compliance_report: ComplianceReport | None = None,
+) -> Path:
+    """Write a ScanArtifact (and optional ComplianceReport) as JSON or Markdown."""
     ext = output_path.suffix.lower()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     if ext == ".json":
-        content = json.dumps(artifact.to_dict(), indent=2, ensure_ascii=False) + "\n"
+        payload = artifact.to_dict()
+        if compliance_report is not None:
+            payload["compliance"] = compliance_report.to_dict()
+        content = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     elif ext in {".md", ".markdown"}:
-        content = render_markdown_report(artifact)
+        content = render_markdown_report(artifact, compliance_report=compliance_report)
     else:
         raise ValueError(f"Unsupported export file extension: {ext}")
     output_path.write_text(content, encoding="utf-8", newline="\n")

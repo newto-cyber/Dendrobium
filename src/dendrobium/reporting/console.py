@@ -9,6 +9,7 @@ import sys
 from typing import TextIO
 
 from dendrobium import __version__
+from dendrobium.compliance.evaluator import ComplianceReport
 from dendrobium.models.scan import Finding, ScanArtifact
 from dendrobium.storage.store import ScanSummary
 
@@ -146,4 +147,65 @@ def print_history(
         )
         if verbose:
             print(f"  path: {item.path}", file=out)
+    print("", file=out)
+
+
+def print_compliance_report(
+    report: ComplianceReport,
+    *,
+    verbose: bool = False,
+    stream: TextIO | None = None,
+) -> None:
+    """Render compliance readiness scores and control gaps to the terminal."""
+    out = stream if stream is not None else sys.stdout
+    overall_str = (
+        f"{report.overall_readiness_score:.1f}%"
+        if report.overall_readiness_score is not None
+        else "N/A (no tested controls)"
+    )
+
+    print("", file=out)
+    print(f"Compliance Readiness Report ({report.scan_id})", file=out)
+    print("-" * 72, file=out)
+    print(f"  Target         : {report.target}", file=out)
+    print(f"  Scan Mode      : {report.scan_mode}", file=out)
+    print(f"  Overall Score  : {overall_str}", file=out)
+    print("-" * 72, file=out)
+    print(
+        f"  {'FRAMEWORK':<28} {'SCORE':>8} {'PASS':>6} {'FAIL':>6} {'UNTESTED':>10}",
+        file=out,
+    )
+    for fw in report.frameworks:
+        fw_label = f"{fw.name} {fw.version}".strip()
+        score_str = f"{fw.readiness_score:.1f}%" if fw.readiness_score is not None else "N/A"
+        print(
+            f"  {fw_label:<28} {score_str:>8} {fw.passed_controls:>6} "
+            f"{fw.failed_controls:>6} {fw.untested_controls:>10}",
+            file=out,
+        )
+    print("-" * 72, file=out)
+
+    for fw in report.frameworks:
+        gaps = fw.failed_gaps
+        fw_label = f"{fw.name} {fw.version}".strip()
+        if not gaps:
+            print(f"[{fw_label}] No compliance gaps in tested scope.", file=out)
+            continue
+        print(f"[{fw_label}] Compliance Gaps ({len(gaps)}):", file=out)
+        for gap in sorted(gaps, key=lambda g: (-g.weight, g.control_id)):
+            cwes = ", ".join(sorted({f.cwe_id for f in gap.failing_findings}))
+            lvl = f" (L{gap.min_level})" if gap.min_level is not None else ""
+            short_desc = (
+                gap.description
+                if len(gap.description) <= 78 or verbose
+                else gap.description[:75] + "..."
+            )
+            print(f"  - {gap.control_id}{lvl} [{cwes}]: {short_desc}", file=out)
+            if verbose:
+                for f in gap.failing_findings:
+                    print(
+                        f"      Trigger    : {f.check_id or f.wstg_id} ({f.severity}) - {f.evidence}",
+                        file=out,
+                    )
+                    print(f"      Remediation: {f.remediation}", file=out)
     print("", file=out)
