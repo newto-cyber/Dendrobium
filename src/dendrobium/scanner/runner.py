@@ -9,7 +9,7 @@ from typing import Any
 
 from dendrobium.config.settings import DendrobiumSettings, load_settings
 from dendrobium.models.catalog import TechnicalCWECatalog, load_catalog
-from dendrobium.models.scan import ScanArtifact, ScanMetadata
+from dendrobium.models.scan import Finding, ScanArtifact, ScanMetadata
 from dendrobium.scanner.baseline.cookies import evaluate_cookie_checks
 from dendrobium.scanner.baseline.headers import evaluate_header_checks
 from dendrobium.scanner.baseline.probe import (
@@ -27,17 +27,22 @@ def generate_scan_id(now: datetime | None = None) -> str:
     return f"{ts.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
 
 
-def run_baseline_scan(
+def _emit(on_progress: ProgressCallback | None, message: str) -> None:
+    if on_progress is not None:
+        on_progress(message)
+
+
+def _execute_baseline_phase(
     target_url: str,
+    cfg: DendrobiumSettings,
+    active_catalog: TechnicalCWECatalog,
     *,
-    settings: DendrobiumSettings | None = None,
     timeout: float | None = None,
     snapshot: PassiveTargetSnapshot | None = None,
-    catalog: TechnicalCWECatalog | None = None,
-) -> ScanArtifact:
-    """Execute passive OWASP WSTG baseline checks and return a normalized ScanArtifact."""
-    cfg = settings if settings is not None else load_settings()
-    active_catalog = catalog if catalog is not None else load_catalog()
+    on_progress: ProgressCallback | None = None,
+) -> tuple[PassiveTargetSnapshot, list[Finding]]:
+    """Run passive HTTP/TLS collection and all 15 baseline checks with progress updates."""
+    _emit(on_progress, "Baseline Scan progress: 0%")
     target_snapshot = (
         snapshot
         if snapshot is not None
@@ -47,22 +52,57 @@ def run_baseline_scan(
             timeout=timeout,
         )
     )
+    _emit(on_progress, "Baseline Scan progress: 25%")
+
+    header_findings = evaluate_header_checks(
+        target_snapshot,
+        active_catalog,
+        min_hsts_max_age=cfg.baseline.min_hsts_max_age,
+    )
+    _emit(on_progress, "Baseline Scan progress: 60%")
+
+    tls_findings = evaluate_tls_checks(target_snapshot, active_catalog)
+    _emit(on_progress, "Baseline Scan progress: 85%")
+
+    cookie_findings = evaluate_cookie_checks(target_snapshot, active_catalog)
+    _emit(on_progress, "Baseline Scan progress: 100%")
+
+    findings = [*header_findings, *tls_findings, *cookie_findings]
+    failed = sum(1 for f in findings if f.status == "fail")
+    passed = sum(1 for f in findings if f.status == "pass")
+    na = sum(1 for f in findings if f.status == "not_applicable")
+    _emit(
+        on_progress,
+        f"Baseline Scan complete (HTTP {target_snapshot.status_code} -> "
+        f"{target_snapshot.final_url}): {failed} failed, {passed} passed, {na} n/a",
+    )
+    return target_snapshot, findings
+
+
+def run_baseline_scan(
+    target_url: str,
+    *,
+    settings: DendrobiumSettings | None = None,
+    timeout: float | None = None,
+    on_progress: ProgressCallback | None = None,
+    snapshot: PassiveTargetSnapshot | None = None,
+    catalog: TechnicalCWECatalog | None = None,
+) -> ScanArtifact:
+    """Execute passive OWASP WSTG baseline checks and return a normalized ScanArtifact."""
+    cfg = settings if settings is not None else load_settings()
+    active_catalog = catalog if catalog is not None else load_catalog()
+    _snapshot, findings = _execute_baseline_phase(
+        target_url,
+        cfg,
+        active_catalog,
+        timeout=timeout,
+        snapshot=snapshot,
+        on_progress=on_progress,
+    )
 
     now = datetime.now(timezone.utc)
-    scan_id = generate_scan_id(now)
-
-    findings = [
-        *evaluate_header_checks(
-            target_snapshot,
-            active_catalog,
-            min_hsts_max_age=cfg.baseline.min_hsts_max_age,
-        ),
-        *evaluate_tls_checks(target_snapshot, active_catalog),
-        *evaluate_cookie_checks(target_snapshot, active_catalog),
-    ]
-
     metadata = ScanMetadata(
-        scan_id=scan_id,
+        scan_id=generate_scan_id(now),
         target=target_url,
         scan_mode="baseline",
         timestamp_utc=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -85,25 +125,14 @@ def run_full_scan(
     """Execute passive baseline checks + OWASP ZAP active scan and normalize findings."""
     cfg = settings if settings is not None else load_settings()
     active_catalog = catalog if catalog is not None else load_catalog()
-    target_snapshot = (
-        snapshot
-        if snapshot is not None
-        else collect_passive_snapshot(
-            target_url,
-            baseline_settings=cfg.baseline,
-            timeout=timeout,
-        )
+    _snapshot, baseline_findings = _execute_baseline_phase(
+        target_url,
+        cfg,
+        active_catalog,
+        timeout=timeout,
+        snapshot=snapshot,
+        on_progress=on_progress,
     )
-
-    baseline_findings = [
-        *evaluate_header_checks(
-            target_snapshot,
-            active_catalog,
-            min_hsts_max_age=cfg.baseline.min_hsts_max_age,
-        ),
-        *evaluate_tls_checks(target_snapshot, active_catalog),
-        *evaluate_cookie_checks(target_snapshot, active_catalog),
-    ]
 
     if raw_zap_alerts is None:
         eff_zap = zap_config if zap_config is not None else ZapConfig.from_settings(cfg.zap)

@@ -32,7 +32,9 @@ _ANSI_YELLOW = "\033[93m"
 _ANSI_CYAN = "\033[96m"
 _ANSI_DIM = "\033[2m"
 
-_PROGRESS_PCT_RE = re.compile(r"^(ZAP (?:Spider|Active Scan)) progress:\s*(\d+)%$")
+_PROGRESS_PCT_RE = re.compile(
+    r"^(Baseline Scan|ZAP (?:Spider|Active Scan)) progress:\s*(\d+)%$"
+)
 
 
 def _ensure_utf8(stream: TextIO) -> None:
@@ -106,33 +108,49 @@ def print_error(message: str, stream: TextIO | None = None) -> None:
     print(f"[!] Error: {message}", file=err)
 
 
+def print_scan_progress(
+    message: str,
+    *,
+    verbose: bool = False,
+    stream: TextIO | None = None,
+) -> None:
+    """Render Baseline/ZAP scan progress bars and phase completion updates."""
+    out = stream if stream is not None else sys.stdout
+    cleaned = message.strip()
+    match = _PROGRESS_PCT_RE.match(cleaned)
+    if match:
+        phase, pct_str = match.group(1), match.group(2)
+        pct = max(0, min(100, int(pct_str)))
+        bar_width = 25
+        filled = round((pct / 100) * bar_width)
+        bar = ("#" * filled) + ("-" * (bar_width - filled))
+        line = f"[*] {phase:<16} {pct:>3}% [{bar}]"
+
+        isatty = getattr(out, "isatty", None)
+        if callable(isatty) and isatty():
+            end = "\n" if pct >= 100 else "\r"
+            print(line, end=end, file=out, flush=True)
+        else:
+            print(line, file=out)
+        return
+
+    if cleaned.startswith(("Baseline Scan complete", "Auto-switched to OWASP ZAP daemon")):
+        print(f"[*] {cleaned}", file=out)
+        return
+
+    if verbose:
+        print(f"[v] {cleaned}", file=out)
+
+
 def print_zap_progress(
     message: str,
-    enabled: bool,
+    enabled: bool = True,
     stream: TextIO | None = None,
 ) -> None:
     """Render ZAP progress with a visual bar and leading percentage."""
     if not enabled:
         return
-    out = stream if stream is not None else sys.stdout
-    match = _PROGRESS_PCT_RE.match(message.strip())
-    if not match:
-        print(f"[v] {message}", file=out)
-        return
-
-    phase, pct_str = match.group(1), match.group(2)
-    pct = max(0, min(100, int(pct_str)))
-    bar_width = 25
-    filled = round((pct / 100) * bar_width)
-    bar = ("#" * filled) + ("-" * (bar_width - filled))
-    line = f"[*] {phase:<16} {pct:>3}% [{bar}]"
-
-    isatty = getattr(out, "isatty", None)
-    if callable(isatty) and isatty():
-        end = "\n" if pct >= 100 else "\r"
-        print(line, end=end, file=out, flush=True)
-    else:
-        print(line, file=out)
+    print_scan_progress(message, verbose=True, stream=stream)
 
 
 def _format_finding_line(finding: Finding, *, tag: str, stream: TextIO) -> str:

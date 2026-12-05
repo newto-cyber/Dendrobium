@@ -213,6 +213,37 @@ class TestBaselineChecks(unittest.TestCase):
             with self.assertRaises(ScanConnectionError):
                 collect_passive_snapshot("http://test.local/loop", timeout=5.0)
 
+    def test_baseline_scan_emits_progress_and_completion_summary(self) -> None:
+        from dendrobium.reporting.console import print_scan_progress
+
+        snapshot = PassiveTargetSnapshot(
+            requested_url="http://plain.example.com",
+            final_url="http://plain.example.com/",
+            status_code=200,
+            headers={},
+            raw_set_cookies=(),
+            tls_info=None,
+        )
+        progress_msgs: list[str] = []
+        run_baseline_scan(
+            "http://plain.example.com",
+            snapshot=snapshot,
+            catalog=self.catalog,
+            on_progress=progress_msgs.append,
+        )
+        self.assertIn("Baseline Scan progress: 0%", progress_msgs)
+        self.assertIn("Baseline Scan progress: 100%", progress_msgs)
+        self.assertTrue(
+            any(m.startswith("Baseline Scan complete (HTTP 200 ->") for m in progress_msgs)
+        )
+
+        buf = io.StringIO()
+        for msg in progress_msgs:
+            print_scan_progress(msg, verbose=False, stream=buf)
+        rendered = buf.getvalue()
+        self.assertIn("[*] Baseline Scan    100% [#########################]", rendered)
+        self.assertIn("[*] Baseline Scan complete", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()
