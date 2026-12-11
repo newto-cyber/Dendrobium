@@ -305,6 +305,33 @@ class TestSettingsConfiguration(unittest.TestCase):
         with self.assertRaises(SettingsError):
             load_settings(env={"DENDROBIUM_NMAP_SCRIPTS": "bad script;rm"}, auto_discover=False)
 
+    def test_zap_autostart_settings_defaults_env_and_cli_overrides(self) -> None:
+        defaults = load_settings(env={}, auto_discover=False)
+        self.assertTrue(defaults.zap.auto_start)
+        self.assertEqual(defaults.zap.binary_path, "")
+        self.assertEqual(defaults.zap.startup_timeout, 90.0)
+
+        from_env = load_settings(
+            env={
+                "DENDROBIUM_ZAP_AUTO_START": "false",
+                "DENDROBIUM_ZAP_BIN": r"C:\ZAP\zap.bat",
+                "DENDROBIUM_ZAP_STARTUP_TIMEOUT": "120",
+            },
+            auto_discover=False,
+        )
+        self.assertFalse(from_env.zap.auto_start)
+        self.assertEqual(from_env.zap.binary_path, r"C:\ZAP\zap.bat")
+        self.assertEqual(from_env.zap.startup_timeout, 120.0)
+
+        from_cli = load_settings(
+            zap_auto_start=True,
+            zap_binary_path="/opt/zap/zap.sh",
+            env={"DENDROBIUM_ZAP_AUTO_START": "false"},
+            auto_discover=False,
+        )
+        self.assertTrue(from_cli.zap.auto_start)
+        self.assertEqual(from_cli.zap.binary_path, "/opt/zap/zap.sh")
+
 
 if __name__ == "__main__":
     unittest.main()

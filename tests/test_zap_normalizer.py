@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
 import unittest
 import urllib.error
 import urllib.parse
@@ -12,7 +13,8 @@ from dendrobium.compliance import evaluate_compliance
 from dendrobium.models import load_catalog
 from dendrobium.scanner.baseline.probe import PassiveTargetSnapshot, TLSHandshakeInfo
 from dendrobium.scanner.runner import run_baseline_scan, run_full_scan
-from dendrobium.scanner.zap.client import ZapClient, ZapConfig, ZapScannerError
+from dendrobium.scanner.zap.client import ZapAuthError, ZapClient, ZapConfig, ZapScannerError
+from dendrobium.scanner.zap.daemon import ManagedZapDaemon, build_zap_daemon_command
 from dendrobium.scanner.zap.normalizer import normalize_zap_alerts
 
 
@@ -327,6 +329,182 @@ class TestZapNormalizerAndClient(unittest.TestCase):
         base_passed = sum(fw.passed_controls for fw in base_comp.frameworks)
         full_passed = sum(fw.passed_controls for fw in full_comp.frameworks)
         self.assertGreater(full_passed, base_passed)
+
+    def test_build_zap_daemon_command_and_managed_lifecycle(self) -> None:
+        zap_home = Path("/tmp/zap-home")
+        cmd = build_zap_daemon_command(
+            r"C:\Program Files\ZAP\Zed Attack Proxy\zap.bat",
+            port=54321,
+            api_key="ephemeral-key-123",
+            zap_home_dir=zap_home,
+        )
+        self.assertEqual(cmd[0], r"C:\Program Files\ZAP\Zed Attack Proxy\zap.bat")
+        self.assertIn("-daemon", cmd)
+        self.assertIn("127.0.0.1", cmd)
+        self.assertIn("54321", cmd)
+        self.assertIn(str(zap_home), cmd)
+        self.assertIn("api.key=ephemeral-key-123", cmd)
+        self.assertIn("start.checkForUpdates=false", cmd)
+        self.assertIn("start.checkAddonUpdates=false", cmd)
+
+        class _FakeProc:
+            def __init__(self, *, exit_early: bool = False) -> None:
+                self.pid = 4242
+                self._exit_early = exit_early
+                self._alive = not exit_early
+                self.wait_called = False
+
+            def poll(self) -> int | None:
+                if self._exit_early:
+                    return 1
+                return None if self._alive else 0
+
+            def wait(self, timeout: float | None = None) -> int:
+                self.wait_called = True
+                self._alive = False
+                return 0
+
+        fake_proc = _FakeProc()
+        seen_urls: list[str] = []
+        seen_headers: list[dict[str, str]] = []
+        attempts = 0
+
+        def fake_http_get(url: str, headers: dict[str, str], timeout: float) -> bytes:
+            nonlocal attempts
+            seen_urls.append(url)
+            seen_headers.append(dict(headers))
+            if url.endswith("/JSON/core/view/version/"):
+                attempts += 1
+                if attempts == 1:
+                    raise urllib.error.URLError("Starting")
+                return json.dumps({"version": "2.17.1"}).encode("utf-8")
+            if url.endswith("/JSON/core/action/shutdown/"):
+                return json.dumps({"Result": "OK"}).encode("utf-8")
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        progress: list[str] = []
+        with ManagedZapDaemon(
+            "zap.sh",
+            startup_timeout=10.0,
+            on_progress=progress.append,
+            popen_fn=lambda *a, **kw: fake_proc,
+            http_get=fake_http_get,
+            port_picker=lambda: 54321,
+            sleep_fn=lambda _: None,
+        ) as daemon:
+            self.assertEqual(daemon.base_url, "http://127.0.0.1:54321")
+            self.assertEqual(daemon.version, "2.17.1")
+            self.assertTrue(len(daemon.api_key) == 32)
+            self.assertTrue(all(h.get("X-ZAP-API-Key") == daemon.api_key for h in seen_headers))
+
+        self.assertTrue(any(u.endswith("/JSON/core/action/shutdown/") for u in seen_urls))
+        self.assertTrue(fake_proc.wait_called)
+        self.assertTrue(any("Starting headless OWASP ZAP daemon" in m for m in progress))
+        self.assertTrue(any("Stopping temporary headless OWASP ZAP daemon" in m for m in progress))
+
+        # Premature exit raises ZapScannerError cleanly
+        with self.assertRaises(ZapScannerError):
+            with ManagedZapDaemon(
+                "zap.sh",
+                startup_timeout=10.0,
+                popen_fn=lambda *a, **kw: _FakeProc(exit_early=True),
+                http_get=fake_http_get,
+                port_picker=lambda: 54322,
+                sleep_fn=lambda _: None,
+            ):
+                pass
+
+    def test_zap_client_autostarts_headless_daemon_and_respects_guardrails(self) -> None:
+        daemon_state = {"entered": 0, "exited": 0}
+        seen_api_keys: list[str] = []
+
+        class _FakeDaemon:
+            def __init__(self, binary: str, **kwargs: object) -> None:
+                self.base_url = "http://127.0.0.1:55555"
+                self.api_key = "one-time-ephemeral-key"
+                self.version = "2.17.1"
+
+            def __enter__(self) -> _FakeDaemon:
+                daemon_state["entered"] += 1
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                daemon_state["exited"] += 1
+
+        def fake_http(url: str, headers: dict[str, str], timeout: float) -> bytes:
+            parsed = urllib.parse.urlparse(url)
+            if parsed.port in (8080, 8081, 8090):
+                raise urllib.error.URLError("Connection refused")
+            if parsed.port == 55555:
+                seen_api_keys.append(headers.get("X-ZAP-API-Key", ""))
+                if parsed.path.endswith("/core/action/accessUrl/"):
+                    return json.dumps({"Result": "OK"}).encode("utf-8")
+                if parsed.path.endswith(("/spider/action/scan/", "/ascan/action/scan/")):
+                    return json.dumps({"scan": "1"}).encode("utf-8")
+                if parsed.path.endswith(("/spider/view/status/", "/ascan/view/status/")):
+                    return json.dumps({"status": "100"}).encode("utf-8")
+                if parsed.path.endswith("/pscan/view/recordsToScan/"):
+                    return json.dumps({"recordsToScan": "0"}).encode("utf-8")
+                if parsed.path.endswith("/core/view/alerts/"):
+                    return json.dumps({"alerts": []}).encode("utf-8")
+            raise AssertionError(f"Unexpected request: {url}")
+
+        cfg = ZapConfig(
+            base_url="http://127.0.0.1:8080",
+            api_key="old-key",
+            fallback_ports=(8080, 8081, 8090),
+            allow_port_fallback=True,
+            auto_start=True,
+            poll_interval=0.0,
+        )
+        client = ZapClient(
+            cfg,
+            http_get=fake_http,
+            sleep_fn=lambda _: None,
+            daemon_factory=_FakeDaemon,
+            binary_resolver=lambda _p: "zap.bat",
+        )
+        alerts = client.scan_target("http://localhost:3000")
+        self.assertEqual(alerts, [])
+        self.assertEqual(daemon_state, {"entered": 1, "exited": 1})
+        self.assertTrue(seen_api_keys)
+        self.assertTrue(all(k == "one-time-ephemeral-key" for k in seen_api_keys))
+
+        # Disabled auto_start or explicit allow_port_fallback=False must NOT spawn daemon
+        no_auto = ZapClient(
+            ZapConfig(
+                base_url="http://127.0.0.1:8080",
+                fallback_ports=(8080,),
+                allow_port_fallback=True,
+                auto_start=False,
+            ),
+            http_get=fake_http,
+            daemon_factory=_FakeDaemon,
+            binary_resolver=lambda _p: "zap.bat",
+        )
+        with self.assertRaises(ZapScannerError):
+            no_auto.scan_target("http://localhost:3000")
+        self.assertEqual(daemon_state["entered"], 1)
+
+        # Auth rejection from a running ZAP must raise ZapAuthError instead of auto-starting
+        def auth_fail(url: str, headers: dict[str, str], timeout: float) -> bytes:
+            raise urllib.error.HTTPError(
+                url,
+                403,
+                "Forbidden",
+                None,
+                io.BytesIO(b'{"code":"bad_api_key"}'),  # type: ignore[arg-type]
+            )
+
+        auth_client = ZapClient(
+            cfg,
+            http_get=auth_fail,
+            daemon_factory=_FakeDaemon,
+            binary_resolver=lambda _p: "zap.bat",
+        )
+        with self.assertRaises(ZapAuthError):
+            auth_client.scan_target("http://localhost:3000")
+        self.assertEqual(daemon_state["entered"], 1)
 
 
 if __name__ == "__main__":

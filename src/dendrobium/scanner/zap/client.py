@@ -12,9 +12,14 @@ import urllib.parse
 import urllib.request
 
 from dendrobium.config.settings import ZapSettings, load_settings
+from dendrobium.scanner.zap.daemon import (
+    ManagedZapDaemon,
+    find_zap_binary,
+)
 
 ProgressCallback = Callable[[str], None]
 HttpGetCallable = Callable[[str, dict[str, str], float], bytes]
+BinaryResolverCallable = Callable[[str], str | None]
 
 
 class ZapScannerError(Exception):
@@ -55,6 +60,9 @@ class ZapConfig:
     allow_port_fallback: bool = field(
         default_factory=lambda: _default_zap_settings().allow_port_fallback
     )
+    auto_start: bool = field(default_factory=lambda: _default_zap_settings().auto_start)
+    binary_path: str = field(default_factory=lambda: _default_zap_settings().binary_path)
+    startup_timeout: float = field(default_factory=lambda: _default_zap_settings().startup_timeout)
 
     @classmethod
     def from_settings(cls, zap_settings: ZapSettings) -> ZapConfig:
@@ -72,6 +80,9 @@ class ZapConfig:
             fallback_ports=zap_settings.fallback_ports,
             probe_timeout=zap_settings.probe_timeout,
             allow_port_fallback=zap_settings.allow_port_fallback,
+            auto_start=zap_settings.auto_start,
+            binary_path=zap_settings.binary_path,
+            startup_timeout=zap_settings.startup_timeout,
         )
 
 
@@ -91,6 +102,8 @@ class ZapClient:
         http_get: HttpGetCallable | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
         clock_fn: Callable[[], float] = time.monotonic,
+        daemon_factory: Callable[..., Any] | None = None,
+        binary_resolver: BinaryResolverCallable | None = None,
     ) -> None:
         if config is None:
             self.config = ZapConfig.from_settings(load_settings().zap)
@@ -99,9 +112,13 @@ class ZapClient:
         else:
             self.config = config
         self._active_base_url = self.config.base_url.rstrip("/")
+        self._active_api_key = self.config.api_key
+        self._custom_http_get = http_get is not None
         self._http_get = http_get if http_get is not None else _default_http_get
         self._sleep = sleep_fn
         self._clock = clock_fn
+        self._daemon_factory = daemon_factory
+        self._binary_resolver = binary_resolver
 
     def _request_json_at(
         self,
@@ -114,8 +131,8 @@ class ZapClient:
         query = f"?{urllib.parse.urlencode(params)}" if params else ""
         url = f"{base_url.rstrip('/')}{path}{query}"
         headers = {"Accept": "application/json"}
-        if self.config.api_key:
-            headers["X-ZAP-API-Key"] = self.config.api_key
+        if self._active_api_key:
+            headers["X-ZAP-API-Key"] = self._active_api_key
 
         eff_timeout = timeout if timeout is not None else self.config.request_timeout
         try:
@@ -334,14 +351,13 @@ class ZapClient:
             start += page_size
         return all_alerts
 
-    def scan_target(
+    def _run_scan_sequence(
         self,
         target_url: str,
+        version: str,
         *,
         on_progress: ProgressCallback | None = None,
     ) -> list[dict[str, Any]]:
-        """Run full ZAP workflow (resolve/version -> access -> spider -> pscan -> ascan -> alerts)."""
-        version = self.resolve_endpoint(on_progress=on_progress)
         if on_progress is not None:
             on_progress(f"Connected to OWASP ZAP daemon v{version} at {self._active_base_url}")
         self.access_url(target_url)
@@ -353,3 +369,49 @@ class ZapClient:
         if on_progress is not None:
             on_progress(f"Fetched {len(alerts)} raw alert instance(s) from OWASP ZAP")
         return alerts
+
+    def scan_target(
+        self,
+        target_url: str,
+        *,
+        on_progress: ProgressCallback | None = None,
+    ) -> list[dict[str, Any]]:
+        """Run full ZAP workflow, auto-starting a local headless daemon if none is reachable."""
+        try:
+            version = self.resolve_endpoint(on_progress=on_progress)
+            return self._run_scan_sequence(target_url, version, on_progress=on_progress)
+        except ZapAuthError:
+            raise
+        except ZapScannerError:
+            can_autostart = (
+                self.config.auto_start
+                and self.config.allow_port_fallback
+                and (not self._custom_http_get or self._daemon_factory is not None)
+            )
+            if not can_autostart:
+                raise
+            resolver = (
+                self._binary_resolver if self._binary_resolver is not None else find_zap_binary
+            )
+            binary = resolver(self.config.binary_path)
+            if not binary:
+                raise
+
+            factory = self._daemon_factory if self._daemon_factory is not None else ManagedZapDaemon
+            prev_url = self._active_base_url
+            prev_key = self._active_api_key
+            with factory(
+                binary,
+                startup_timeout=self.config.startup_timeout,
+                request_timeout=self.config.request_timeout,
+                on_progress=on_progress,
+            ) as daemon:
+                self._active_base_url = daemon.base_url
+                self._active_api_key = daemon.api_key
+                try:
+                    return self._run_scan_sequence(
+                        target_url, daemon.version, on_progress=on_progress
+                    )
+                finally:
+                    self._active_base_url = prev_url
+                    self._active_api_key = prev_key

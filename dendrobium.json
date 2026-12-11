@@ -19,7 +19,10 @@
     "auto_discover_local": true,
     "local_config_path": "",
     "fallback_ports": [8080, 8081, 8090],
-    "probe_timeout": 2.0
+    "probe_timeout": 2.0,
+    "auto_start": true,
+    "binary_path": "",
+    "startup_timeout": 90.0
   },
   "nmap": {
     "mode": "auto",

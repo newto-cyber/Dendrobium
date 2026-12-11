@@ -64,6 +64,9 @@ class ZapSettings:
     fallback_ports: tuple[int, ...] = (8080, 8081, 8090)
     probe_timeout: float = 2.0
     allow_port_fallback: bool = True
+    auto_start: bool = True
+    binary_path: str = ""
+    startup_timeout: float = 90.0
 
 
 @dataclass(frozen=True)
@@ -293,6 +296,8 @@ def load_settings(
     *,
     zap_url: str | None = None,
     zap_api_key: str | None = None,
+    zap_auto_start: bool | None = None,
+    zap_binary_path: str | None = None,
     nmap_mode: NmapMode | None = None,
     nmap_binary_path: str | None = None,
     nmap_timeout: float | None = None,
@@ -356,6 +361,9 @@ def load_settings(
         (zap_raw, "auto_discover_local", ("DENDROBIUM_ZAP_AUTO_DISCOVER",)),
         (zap_raw, "local_config_path", ("DENDROBIUM_ZAP_CONFIG_XML",)),
         (zap_raw, "probe_timeout", ("DENDROBIUM_ZAP_PROBE_TIMEOUT",)),
+        (zap_raw, "auto_start", ("DENDROBIUM_ZAP_AUTO_START",)),
+        (zap_raw, "binary_path", ("DENDROBIUM_ZAP_BIN",)),
+        (zap_raw, "startup_timeout", ("DENDROBIUM_ZAP_STARTUP_TIMEOUT",)),
         (nmap_raw, "mode", ("DENDROBIUM_NMAP_MODE",)),
         (nmap_raw, "binary_path", ("DENDROBIUM_NMAP_BIN",)),
         (nmap_raw, "timeout", ("DENDROBIUM_NMAP_TIMEOUT",)),
@@ -415,6 +423,10 @@ def load_settings(
         zap_raw["base_url"] = zap_url
     if zap_api_key is not None:
         zap_raw["api_key"] = zap_api_key
+    if zap_auto_start is not None:
+        zap_raw["auto_start"] = zap_auto_start
+    if zap_binary_path is not None:
+        zap_raw["binary_path"] = zap_binary_path
     if nmap_mode is not None:
         nmap_raw["mode"] = nmap_mode
     if nmap_binary_path is not None:
@@ -464,6 +476,11 @@ def load_settings(
         fallback_ports=fallback_ports,
         probe_timeout=probe_timeout,
         allow_port_fallback=not explicit_zap_url,
+        auto_start=_parse_bool(zap_raw.get("auto_start", True), "zap.auto_start"),
+        binary_path=str(zap_raw.get("binary_path", "")).strip(),
+        startup_timeout=_parse_positive_float(
+            zap_raw.get("startup_timeout", 90.0), "zap.startup_timeout"
+        ),
     )
 
     nmap_settings = NmapSettings(

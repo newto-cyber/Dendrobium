@@ -141,6 +141,9 @@ def print_scan_progress(
             "Nmap not found",
             "Nmap Scan skipped",
             "Auto-switched to OWASP ZAP daemon",
+            "Starting headless OWASP ZAP daemon",
+            "Headless OWASP ZAP daemon",
+            "Stopping temporary headless OWASP ZAP daemon",
         )
     ):
         print(f"[*] {cleaned}", file=out)
