@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from importlib import resources
 import json
 import os
 from pathlib import Path
+import re
 import sys
-from typing import Any
+from typing import Any, Literal
 from xml.etree import ElementTree
 
 from dendrobium.config.credentials import CredentialStoreError, load_zap_credentials
 
 DEFAULT_PROJECT_CONFIG_FILENAME = "dendrobium.json"
+NmapMode = Literal["auto", "always", "never"]
+_VALID_NMAP_MODES: tuple[NmapMode, ...] = ("auto", "always", "never")
+_NMAP_SCRIPT_RE = re.compile(r"^[+]?[A-Za-z0-9._-]+$")
 
 
 class SettingsError(Exception):
@@ -63,6 +67,17 @@ class ZapSettings:
 
 
 @dataclass(frozen=True)
+class NmapSettings:
+    """Configurable Nmap Layer 4 and NSE TLS/HTTP settings."""
+
+    mode: NmapMode
+    binary_path: str
+    timeout: float
+    scripts: tuple[str, ...]
+    check_exposed_http_port: bool
+
+
+@dataclass(frozen=True)
 class StorageSettings:
     """Configurable local persistence settings."""
 
@@ -75,6 +90,7 @@ class DendrobiumSettings:
 
     baseline: BaselineSettings
     zap: ZapSettings
+    nmap: NmapSettings
     storage: StorageSettings
 
 
@@ -240,11 +256,48 @@ def _parse_fallback_ports(raw: Any, field_name: str) -> tuple[int, ...]:
     return tuple(ports)
 
 
+def _parse_nmap_mode(raw: Any, field_name: str) -> NmapMode:
+    val = str(raw).strip().lower()
+    if val not in _VALID_NMAP_MODES:
+        raise SettingsError(
+            f"Setting '{field_name}' must be one of {', '.join(_VALID_NMAP_MODES)}, got {raw!r}"
+        )
+    return val  # type: ignore[return-value]
+
+
+def _parse_nmap_scripts(raw: Any, field_name: str) -> tuple[str, ...]:
+    if isinstance(raw, str):
+        items: Sequence[Any] = [part.strip() for part in raw.split(",") if part.strip()]
+    elif isinstance(raw, (list, tuple)):
+        items = raw
+    else:
+        raise SettingsError(f"Setting '{field_name}' must be a list of script names, got {raw!r}")
+
+    if not items:
+        raise SettingsError(f"Setting '{field_name}' must contain at least one script name")
+
+    scripts: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise SettingsError(f"Setting '{field_name}' contains invalid script {item!r}")
+        cleaned = item.strip()
+        if not cleaned or not _NMAP_SCRIPT_RE.match(cleaned):
+            raise SettingsError(f"Setting '{field_name}' contains invalid script {item!r}")
+        if cleaned not in scripts:
+            scripts.append(cleaned)
+    return tuple(scripts)
+
+
 def load_settings(
     config_path: Path | None = None,
     *,
     zap_url: str | None = None,
     zap_api_key: str | None = None,
+    nmap_mode: NmapMode | None = None,
+    nmap_binary_path: str | None = None,
+    nmap_timeout: float | None = None,
+    nmap_scripts: Sequence[str] | None = None,
+    nmap_check_exposed_http_port: bool | None = None,
     env: Mapping[str, str] | None = None,
     auto_discover: bool = True,
     credentials_path: Path | None = None,
@@ -281,6 +334,7 @@ def load_settings(
 
     base_raw = dict(merged.get("baseline", {}))
     zap_raw = dict(merged.get("zap", {}))
+    nmap_raw = dict(merged.get("nmap", {}))
     store_raw = dict(merged.get("storage", {}))
 
     # Environment variable overrides
@@ -302,6 +356,11 @@ def load_settings(
         (zap_raw, "auto_discover_local", ("DENDROBIUM_ZAP_AUTO_DISCOVER",)),
         (zap_raw, "local_config_path", ("DENDROBIUM_ZAP_CONFIG_XML",)),
         (zap_raw, "probe_timeout", ("DENDROBIUM_ZAP_PROBE_TIMEOUT",)),
+        (nmap_raw, "mode", ("DENDROBIUM_NMAP_MODE",)),
+        (nmap_raw, "binary_path", ("DENDROBIUM_NMAP_BIN",)),
+        (nmap_raw, "timeout", ("DENDROBIUM_NMAP_TIMEOUT",)),
+        (nmap_raw, "scripts", ("DENDROBIUM_NMAP_SCRIPTS",)),
+        (nmap_raw, "check_exposed_http_port", ("DENDROBIUM_NMAP_CHECK_HTTP_PORT",)),
         (store_raw, "scans_dir", ("DENDROBIUM_SCANS_DIR",)),
     )
     for target_dict, field_key, env_names in env_map:
@@ -356,6 +415,16 @@ def load_settings(
         zap_raw["base_url"] = zap_url
     if zap_api_key is not None:
         zap_raw["api_key"] = zap_api_key
+    if nmap_mode is not None:
+        nmap_raw["mode"] = nmap_mode
+    if nmap_binary_path is not None:
+        nmap_raw["binary_path"] = nmap_binary_path
+    if nmap_timeout is not None:
+        nmap_raw["timeout"] = nmap_timeout
+    if nmap_scripts is not None:
+        nmap_raw["scripts"] = list(nmap_scripts)
+    if nmap_check_exposed_http_port is not None:
+        nmap_raw["check_exposed_http_port"] = nmap_check_exposed_http_port
 
     baseline_settings = BaselineSettings(
         timeout=_parse_positive_float(base_raw.get("timeout"), "baseline.timeout"),
@@ -397,6 +466,22 @@ def load_settings(
         allow_port_fallback=not explicit_zap_url,
     )
 
+    nmap_settings = NmapSettings(
+        mode=_parse_nmap_mode(nmap_raw.get("mode", "auto"), "nmap.mode"),
+        binary_path=str(nmap_raw.get("binary_path", "")).strip(),
+        timeout=_parse_positive_float(nmap_raw.get("timeout", 90.0), "nmap.timeout"),
+        scripts=_parse_nmap_scripts(
+            nmap_raw.get(
+                "scripts",
+                ["ssl-enum-ciphers", "ssl-cert", "ssl-dh-params", "http-methods"],
+            ),
+            "nmap.scripts",
+        ),
+        check_exposed_http_port=_parse_bool(
+            nmap_raw.get("check_exposed_http_port", True), "nmap.check_exposed_http_port"
+        ),
+    )
+
     scans_dir_str = str(store_raw.get("scans_dir", "")).strip()
     if not scans_dir_str:
         raise SettingsError("Setting 'storage.scans_dir' must not be empty")
@@ -404,5 +489,6 @@ def load_settings(
     return DendrobiumSettings(
         baseline=baseline_settings,
         zap=zap_settings,
+        nmap=nmap_settings,
         storage=StorageSettings(scans_dir=Path(scans_dir_str)),
     )

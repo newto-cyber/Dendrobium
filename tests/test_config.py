@@ -261,6 +261,50 @@ class TestSettingsConfiguration(unittest.TestCase):
             ),
         )
 
+    def test_nmap_settings_defaults_env_and_cli_overrides(self) -> None:
+        defaults = load_settings(env={}, auto_discover=False)
+        self.assertEqual(defaults.nmap.mode, "auto")
+        self.assertEqual(defaults.nmap.timeout, 90.0)
+        self.assertIn("ssl-enum-ciphers", defaults.nmap.scripts)
+        self.assertTrue(defaults.nmap.check_exposed_http_port)
+
+        from_env = load_settings(
+            env={
+                "DENDROBIUM_NMAP_MODE": "always",
+                "DENDROBIUM_NMAP_BIN": "/opt/bin/nmap",
+                "DENDROBIUM_NMAP_TIMEOUT": "45",
+                "DENDROBIUM_NMAP_SCRIPTS": "ssl-enum-ciphers, http-methods",
+                "DENDROBIUM_NMAP_CHECK_HTTP_PORT": "false",
+            },
+            auto_discover=False,
+        )
+        self.assertEqual(from_env.nmap.mode, "always")
+        self.assertEqual(from_env.nmap.binary_path, "/opt/bin/nmap")
+        self.assertEqual(from_env.nmap.timeout, 45.0)
+        self.assertEqual(from_env.nmap.scripts, ("ssl-enum-ciphers", "http-methods"))
+        self.assertFalse(from_env.nmap.check_exposed_http_port)
+
+        from_cli = load_settings(
+            nmap_mode="never",
+            nmap_binary_path=r"C:\Tools\nmap.exe",
+            nmap_timeout=120.0,
+            nmap_scripts=("ssl-cert", "http-methods"),
+            nmap_check_exposed_http_port=True,
+            env={
+                "DENDROBIUM_NMAP_MODE": "always",
+                "DENDROBIUM_NMAP_CHECK_HTTP_PORT": "false",
+            },
+            auto_discover=False,
+        )
+        self.assertEqual(from_cli.nmap.mode, "never")
+        self.assertEqual(from_cli.nmap.binary_path, r"C:\Tools\nmap.exe")
+        self.assertEqual(from_cli.nmap.timeout, 120.0)
+        self.assertEqual(from_cli.nmap.scripts, ("ssl-cert", "http-methods"))
+        self.assertTrue(from_cli.nmap.check_exposed_http_port)
+
+        with self.assertRaises(SettingsError):
+            load_settings(env={"DENDROBIUM_NMAP_SCRIPTS": "bad script;rm"}, auto_discover=False)
+
 
 if __name__ == "__main__":
     unittest.main()

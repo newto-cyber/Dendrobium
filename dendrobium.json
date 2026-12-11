@@ -21,6 +21,18 @@
     "fallback_ports": [8080, 8081, 8090],
     "probe_timeout": 2.0
   },
+  "nmap": {
+    "mode": "auto",
+    "binary_path": "",
+    "timeout": 90.0,
+    "scripts": [
+      "ssl-enum-ciphers",
+      "ssl-cert",
+      "ssl-dh-params",
+      "http-methods"
+    ],
+    "check_exposed_http_port": true
+  },
   "storage": {
     "scans_dir": "scans"
   }
