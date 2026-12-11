@@ -28,6 +28,7 @@ Dendrobium separates vulnerability testing from regulatory mapping using a three
 | [`src/dendrobium/models/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/models) | Normalized schemas (`Finding`, `ScanMetadata`, `ScanArtifact`). |
 | [`src/dendrobium/scanner/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner) | Scan orchestration engine (`runner.py`). |
 | [`src/dendrobium/scanner/baseline/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner/baseline) | Passive WSTG checks (`headers.py`, `tls.py`, `cookies.py`). |
+| [`src/dendrobium/scanner/nmap/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner/nmap) | Optional Layer 4, deep TLS cipher/DH/cert, and HTTP methods scanner (`client.py`, `normalizer.py`). |
 | [`src/dendrobium/scanner/zap/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/scanner/zap) | OWASP ZAP active client and CWE alert normalizer. |
 | [`src/dendrobium/compliance/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/compliance) | On-demand compliance readiness evaluator. |
 | [`src/dendrobium/compliance/data/`](https://github.com/newto-cyber/Dendrobium/tree/main/src/dendrobium/compliance/data) | Static CWE-to-framework mapping dictionary (`mappings.json`). |
@@ -57,10 +58,16 @@ Flags can be combined for single-command workflows or used independently to revi
 | | `--zap-api-key <key>` | Override OWASP ZAP API key for `-f` mode or `--save-zap-key`. |
 | | `--save-zap-key` | Securely store the OWASP ZAP API key for future `-f` scans. |
 | | `--clear-zap-key` | Remove the saved OWASP ZAP API key from local storage. |
+| | `--nmap` | Require Nmap for deep TLS, HTTP methods, and exposed port checks during `-b`/`-f`. |
+| | `--no-nmap` | Disable Nmap and run native Python passive checks only. |
+| | `--nmap-bin <path>` | Override path to the Nmap executable. |
+| | `--nmap-timeout <seconds>` | Override Nmap scan timeout in seconds. |
+| | `--nmap-scripts <scripts>` | Comma-separated Nmap NSE scripts to run. |
+| | `--no-nmap-port-check` | Skip probing TCP port 80 when scanning HTTPS port 443. |
 
 ### Configuration (`dendrobium.json`)
 
-All timeouts, redirect caps, HSTS thresholds, ZAP daemon URLs/polling intervals/page sizes, and storage paths are configurable via `dendrobium.json` (or `--config <path>`) and `DENDROBIUM_*` environment variables (in precedence order: packaged defaults < `dendrobium.json` < local OWASP ZAP `config.xml` < saved credentials < `DENDROBIUM_*` env vars < CLI flags). When `--zap-url` and `--zap-api-key` are omitted, `-f` mode checks saved credentials (stored at `%LOCALAPPDATA%\Dendrobium\credentials.json` using Windows DPAPI encryption, or `~/.dendrobium/credentials.json` with `0600` permissions on POSIX), reads local OWASP ZAP `config.xml`, and probes `fallback_ports` (`8080`, `8081`, `8090`).
+All timeouts, redirect caps, HSTS thresholds, Nmap mode/scripts, ZAP daemon URLs/polling intervals/page sizes, and storage paths are configurable via `dendrobium.json` (or `--config <path>`) and `DENDROBIUM_*` environment variables (in precedence order: packaged defaults < `dendrobium.json` < local OWASP ZAP `config.xml` < saved credentials < `DENDROBIUM_*` env vars < CLI flags). When `nmap.mode` is `"auto"` (default) and Nmap is installed, `-b` and `-f` runs also execute `ssl-enum-ciphers`, `ssl-cert`, `ssl-dh-params`, `http-methods`, and TCP port 80 exposure checks, automatically falling back to native Python checks when Nmap is absent. When `--zap-url` and `--zap-api-key` are omitted, `-f` mode checks saved credentials (stored at `%LOCALAPPDATA%\Dendrobium\credentials.json` using Windows DPAPI encryption, or `~/.dendrobium/credentials.json` with `0600` permissions on POSIX), reads local OWASP ZAP `config.xml`, and probes `fallback_ports` (`8080`, `8081`, `8090`).
 
 ### OWASP ZAP Daemon Setup (for `-f` Full Scan)
 

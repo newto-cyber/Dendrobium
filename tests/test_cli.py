@@ -16,6 +16,7 @@ from dendrobium.config import load_zap_credentials
 from dendrobium.models import ScanArtifact, ScanMetadata, load_catalog
 from dendrobium.reporting.console import BANNER
 from dendrobium.scanner.baseline.probe import ScanConnectionError
+from dendrobium.scanner.nmap.client import NmapScannerError
 from dendrobium.scanner.zap.client import ZapAuthError, ZapScannerError
 from dendrobium.storage.store import ScanStore
 
@@ -353,6 +354,81 @@ class TestCLI(unittest.TestCase):
         code, _, err = self._run_cli(["-v"])
         self.assertEqual(code, 2)
         self.assertIn("No action specified", err)
+
+    def test_nmap_and_no_nmap_cli_validation_and_error_handling(self) -> None:
+        parser = build_parser()
+        cfg_nmap = validate_args(parser.parse_args(["-b", "https://example.com", "--nmap"]))
+        self.assertEqual(cfg_nmap.nmap_mode, "always")
+
+        cfg_no_nmap = validate_args(parser.parse_args(["-f", "https://example.com", "--no-nmap"]))
+        self.assertEqual(cfg_no_nmap.nmap_mode, "never")
+
+        code_both, _, err_both = self._run_cli(["-b", "https://example.com", "--nmap", "--no-nmap"])
+        self.assertEqual(code_both, 2)
+        self.assertIn("Cannot combine --nmap and --no-nmap", err_both)
+
+        code_alone, _, err_alone = self._run_cli(["-c", "--latest", "--nmap"])
+        self.assertEqual(code_alone, 2)
+        self.assertIn("can only be used with --baseline (-b) or --full (-f)", err_alone)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ScanStore(Path(tmp) / "scans")
+            with patch(
+                "dendrobium.cli.run_baseline_scan",
+                side_effect=NmapScannerError("Nmap executable not found on PATH"),
+            ):
+                code_err, _, err_msg = self._run_cli(
+                    ["-b", "https://example.com", "--nmap"],
+                    store=store,
+                )
+            self.assertEqual(code_err, 1)
+            self.assertIn("Nmap executable not found on PATH", err_msg)
+
+    def test_nmap_option_flags_validation_and_rejections(self) -> None:
+        parser = build_parser()
+        cfg = validate_args(
+            parser.parse_args(
+                [
+                    "-b",
+                    "https://example.com",
+                    "--nmap",
+                    "--nmap-bin",
+                    r"C:\Program Files (x86)\Nmap\nmap.exe",
+                    "--nmap-timeout",
+                    "45.5",
+                    "--nmap-scripts",
+                    "ssl-enum-ciphers, http-methods, ssl-enum-ciphers",
+                    "--no-nmap-port-check",
+                ]
+            )
+        )
+        self.assertEqual(cfg.nmap_mode, "always")
+        self.assertEqual(cfg.nmap_bin, r"C:\Program Files (x86)\Nmap\nmap.exe")
+        self.assertEqual(cfg.nmap_timeout, 45.5)
+        self.assertEqual(cfg.nmap_scripts, ("ssl-enum-ciphers", "http-methods"))
+        self.assertFalse(cfg.nmap_check_http_port)
+
+        code_conflict, _, err_conflict = self._run_cli(
+            ["-b", "https://example.com", "--no-nmap", "--nmap-timeout", "30"]
+        )
+        self.assertEqual(code_conflict, 2)
+        self.assertIn("Cannot combine --no-nmap", err_conflict)
+
+        code_standalone, _, err_standalone = self._run_cli(["-c", "--latest", "--nmap-bin", "nmap"])
+        self.assertEqual(code_standalone, 2)
+        self.assertIn("can only be used with --baseline (-b) or --full (-f)", err_standalone)
+
+        code_bad_timeout, _, err_bad_timeout = self._run_cli(
+            ["-b", "https://example.com", "--nmap-timeout", "-10"]
+        )
+        self.assertEqual(code_bad_timeout, 2)
+        self.assertIn("Invalid --nmap-timeout", err_bad_timeout)
+
+        code_bad_script, _, err_bad_script = self._run_cli(
+            ["-b", "https://example.com", "--nmap-scripts", "ssl-cert,bad script!"]
+        )
+        self.assertEqual(code_bad_script, 2)
+        self.assertIn("Invalid Nmap script name", err_bad_script)
 
 
 if __name__ == "__main__":

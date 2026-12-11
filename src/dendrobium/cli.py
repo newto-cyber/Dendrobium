@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 import getpass
 from pathlib import Path
+import re
 import sys
 from typing import Literal
 from urllib.parse import urlparse
@@ -18,7 +19,7 @@ from dendrobium.config.credentials import (
     clear_zap_credentials,
     save_zap_credentials,
 )
-from dendrobium.config.settings import SettingsError, load_settings
+from dendrobium.config.settings import NmapMode, SettingsError, load_settings
 from dendrobium.reporting.console import (
     print_banner,
     print_compliance_report,
@@ -31,6 +32,7 @@ from dendrobium.reporting.console import (
 )
 from dendrobium.reporting.exporter import export_artifact
 from dendrobium.scanner.baseline.probe import ScanConnectionError
+from dendrobium.scanner.nmap.client import NmapScannerError
 from dendrobium.scanner.runner import run_baseline_scan, run_full_scan
 from dendrobium.scanner.zap.client import ZapAuthError, ZapConfig, ZapScannerError
 from dendrobium.storage.store import ScanNotFoundError, ScanStore
@@ -52,6 +54,7 @@ SUPPORTED_FRAMEWORKS: tuple[FrameworkChoice, ...] = (
     "iso27001",
 )
 SUPPORTED_OUTPUT_EXTENSIONS: frozenset[str] = frozenset({".json", ".md", ".markdown"})
+_NMAP_SCRIPT_NAME_RE = re.compile(r"^[+]?[A-Za-z0-9._-]+$")
 
 
 class CLIValidationError(Exception):
@@ -74,6 +77,11 @@ class CLIConfig:
     zap_url: str | None = None
     zap_api_key: str | None = None
     save_zap_key: bool = False
+    nmap_mode: NmapMode | None = None
+    nmap_bin: str | None = None
+    nmap_timeout: float | None = None
+    nmap_scripts: tuple[str, ...] | None = None
+    nmap_check_http_port: bool | None = None
 
 
 class _DendrobiumArgumentParser(argparse.ArgumentParser):
@@ -191,6 +199,39 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Remove the saved OWASP ZAP API key from local secure storage.",
     )
+    parser.add_argument(
+        "--nmap",
+        action="store_true",
+        help="Require Nmap for deep TLS, HTTP methods, and exposed port checks during -b/-f.",
+    )
+    parser.add_argument(
+        "--no-nmap",
+        action="store_true",
+        help="Disable Nmap and run native Python passive checks only.",
+    )
+    parser.add_argument(
+        "--nmap-bin",
+        default=None,
+        metavar="PATH",
+        help="Override path to the Nmap executable.",
+    )
+    parser.add_argument(
+        "--nmap-timeout",
+        default=None,
+        metavar="SECONDS",
+        help="Override Nmap scan timeout in seconds.",
+    )
+    parser.add_argument(
+        "--nmap-scripts",
+        default=None,
+        metavar="SCRIPTS",
+        help="Comma-separated Nmap NSE scripts to run (e.g. ssl-enum-ciphers,ssl-cert,http-methods).",
+    )
+    parser.add_argument(
+        "--no-nmap-port-check",
+        action="store_true",
+        help="Skip probing TCP port 80 when scanning HTTPS port 443.",
+    )
 
     return parser
 
@@ -201,9 +242,60 @@ def _is_valid_http_url(value: str) -> bool:
     return parsed.scheme in ("http", "https") and bool(parsed.netloc)
 
 
+def _parse_nmap_timeout_arg(raw: str) -> float:
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise CLIValidationError(
+            f"Invalid --nmap-timeout '{raw}': must be a positive number."
+        ) from exc
+    if value <= 0:
+        raise CLIValidationError(f"Invalid --nmap-timeout '{raw}': must be greater than 0.")
+    return value
+
+
+def _parse_nmap_scripts_arg(raw: str) -> tuple[str, ...]:
+    tokens = [part.strip() for part in raw.split(",") if part.strip()]
+    if not tokens:
+        raise CLIValidationError(
+            "Invalid --nmap-scripts: provide at least one comma-separated script name."
+        )
+    scripts: list[str] = []
+    for tok in tokens:
+        if not _NMAP_SCRIPT_NAME_RE.match(tok):
+            raise CLIValidationError(f"Invalid Nmap script name '{tok}' in --nmap-scripts.")
+        if tok not in scripts:
+            scripts.append(tok)
+    return tuple(scripts)
+
+
 def validate_args(ns: argparse.Namespace) -> CLIConfig:
     """Validate parsed CLI namespace and return a strongly typed CLIConfig."""
     config_path = Path(ns.config) if ns.config is not None else None
+    has_nmap_opts = any(
+        (
+            ns.nmap_bin is not None,
+            ns.nmap_timeout is not None,
+            ns.nmap_scripts is not None,
+            ns.no_nmap_port_check,
+        )
+    )
+
+    if ns.nmap and ns.no_nmap:
+        raise CLIValidationError("Cannot combine --nmap and --no-nmap.")
+
+    if ns.no_nmap and has_nmap_opts:
+        raise CLIValidationError(
+            "Cannot combine --no-nmap with --nmap-bin, --nmap-timeout, "
+            "--nmap-scripts, or --no-nmap-port-check."
+        )
+
+    if (ns.nmap or ns.no_nmap or has_nmap_opts) and not (ns.baseline or ns.full):
+        raise CLIValidationError(
+            "Nmap flags (--nmap, --no-nmap, --nmap-bin, --nmap-timeout, "
+            "--nmap-scripts, --no-nmap-port-check) can only be used with "
+            "--baseline (-b) or --full (-f)."
+        )
 
     if ns.save_zap_key and ns.clear_zap_key:
         raise CLIValidationError("Cannot combine --save-zap-key and --clear-zap-key.")
@@ -221,6 +313,9 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
                 ns.target is not None,
                 ns.zap_url is not None,
                 ns.zap_api_key is not None,
+                ns.nmap,
+                ns.no_nmap,
+                has_nmap_opts,
             )
         ):
             raise CLIValidationError(
@@ -242,6 +337,9 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
                 ns.zap_api_key is not None,
                 ns.save_zap_key,
                 ns.clear_zap_key,
+                ns.nmap,
+                ns.no_nmap,
+                has_nmap_opts,
             )
         ):
             raise CLIValidationError(
@@ -316,6 +414,14 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
                 f"Invalid target URL '{ns.target}': must start with http:// or https://."
             )
         scan_mode: CommandMode = "baseline" if ns.baseline else "full"
+        nmap_mode: NmapMode | None = "always" if ns.nmap else ("never" if ns.no_nmap else None)
+        nmap_timeout = (
+            _parse_nmap_timeout_arg(ns.nmap_timeout) if ns.nmap_timeout is not None else None
+        )
+        nmap_scripts = (
+            _parse_nmap_scripts_arg(ns.nmap_scripts) if ns.nmap_scripts is not None else None
+        )
+        nmap_check_http_port = False if ns.no_nmap_port_check else None
         return CLIConfig(
             mode=scan_mode,
             target_url=ns.target,
@@ -327,6 +433,11 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
             zap_url=ns.zap_url,
             zap_api_key=ns.zap_api_key,
             save_zap_key=ns.save_zap_key,
+            nmap_mode=nmap_mode,
+            nmap_bin=ns.nmap_bin,
+            nmap_timeout=nmap_timeout,
+            nmap_scripts=nmap_scripts,
+            nmap_check_http_port=nmap_check_http_port,
         )
 
     # Mode 3: Standalone compliance evaluation on a saved scan (-c)
@@ -424,6 +535,11 @@ def dispatch(config: CLIConfig, *, store: ScanStore | None = None) -> int:
             config.config_path,
             zap_url=config.zap_url,
             zap_api_key=config.zap_api_key,
+            nmap_mode=config.nmap_mode,
+            nmap_binary_path=config.nmap_bin,
+            nmap_timeout=config.nmap_timeout,
+            nmap_scripts=config.nmap_scripts,
+            nmap_check_exposed_http_port=config.nmap_check_http_port,
         )
     except SettingsError as exc:
         print_error(str(exc))
@@ -440,14 +556,17 @@ def dispatch(config: CLIConfig, *, store: ScanStore | None = None) -> int:
     if config.mode == "baseline":
         assert config.target_url is not None
         print_info(f"Starting Baseline passive WSTG scan against {config.target_url}")
-        print_verbose("Verbose output enabled; scan mode=baseline", config.verbose)
+        print_verbose(
+            f"Verbose output enabled; scan mode=baseline, nmap={settings.nmap.mode}",
+            config.verbose,
+        )
         try:
             artifact = run_baseline_scan(
                 config.target_url,
                 settings=settings,
                 on_progress=lambda msg: print_scan_progress(msg, verbose=config.verbose),
             )
-        except ScanConnectionError as exc:
+        except (ScanConnectionError, NmapScannerError) as exc:
             print_error(str(exc))
             return 1
         return _finalize_scan_output(artifact, config, active_store)
@@ -506,12 +625,12 @@ def dispatch(config: CLIConfig, *, store: ScanStore | None = None) -> int:
                         zap_config=zap_cfg,
                         on_progress=lambda msg: print_scan_progress(msg, verbose=config.verbose),
                     )
-                except (ScanConnectionError, ZapScannerError) as retry_exc:
+                except (ScanConnectionError, ZapScannerError, NmapScannerError) as retry_exc:
                     print_error(str(retry_exc))
                     return 1
             else:
                 return 1
-        except (ScanConnectionError, ZapScannerError) as exc:
+        except (ScanConnectionError, ZapScannerError, NmapScannerError) as exc:
             print_error(str(exc))
             return 1
         return _finalize_scan_output(artifact, config, active_store)
