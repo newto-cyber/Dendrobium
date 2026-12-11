@@ -115,6 +115,7 @@ class TechnicalCWECatalog:
         native_checks: list[TechnicalCheck],
         zap_rules: list[ZapRuleDefinition],
         active_checks: list[TechnicalCheck] | None = None,
+        nmap_checks: list[TechnicalCheck] | None = None,
     ) -> None:
         self.schema_version = schema_version
         self._wstg_tests: dict[str, str] = dict(wstg_tests)
@@ -122,12 +123,13 @@ class TechnicalCWECatalog:
         self._cwe_by_id: dict[str, CWEDefinition] = dict(cwe_definitions)
         self._native_checks: tuple[TechnicalCheck, ...] = tuple(native_checks)
         self._active_checks: tuple[TechnicalCheck, ...] = tuple(active_checks or ())
+        self._nmap_checks: tuple[TechnicalCheck, ...] = tuple(nmap_checks or ())
         self._checks_by_id: dict[str, TechnicalCheck] = {}
         self._native_by_zap_plugin: dict[str, TechnicalCheck] = {}
         self._zap_by_ref: dict[str, ZapRuleDefinition] = {}
         self._zap_by_plugin: dict[str, list[ZapRuleDefinition]] = {}
 
-        for check in (*self._native_checks, *self._active_checks):
+        for check in (*self._native_checks, *self._active_checks, *self._nmap_checks):
             if check.check_id in self._checks_by_id:
                 raise ValueError(f"Duplicate check_id in catalog: {check.check_id}")
             if check.cwe_id not in self._cwe_by_id:
@@ -171,6 +173,10 @@ class TechnicalCWECatalog:
             raw.get("active_checks", []),
             default_scope="full",
         )
+        nmap_checks = _parse_technical_checks(
+            raw.get("nmap_checks", []),
+            default_scope="baseline",
+        )
         zap_rules = [
             ZapRuleDefinition(
                 alert_ref=str(r["alert_ref"]),
@@ -196,6 +202,7 @@ class TechnicalCWECatalog:
             native_checks=native_checks,
             zap_rules=zap_rules,
             active_checks=active_checks,
+            nmap_checks=nmap_checks,
         )
 
     @property
@@ -207,8 +214,12 @@ class TechnicalCWECatalog:
         return self._active_checks
 
     @property
+    def nmap_checks(self) -> tuple[TechnicalCheck, ...]:
+        return self._nmap_checks
+
+    @property
     def all_checks(self) -> tuple[TechnicalCheck, ...]:
-        return self._native_checks + self._active_checks
+        return self._native_checks + self._active_checks + self._nmap_checks
 
     @property
     def zap_rules(self) -> tuple[ZapRuleDefinition, ...]:
@@ -312,7 +323,7 @@ class TechnicalCWECatalog:
         if mode == "baseline":
             return self._native_checks
         if mode == "full":
-            return self.all_checks
+            return self._native_checks + self._active_checks
         raise ValueError(f"Unsupported scan mode: {mode}")
 
     def get_wstg_ids_for_mode(self, mode: ScanMode) -> list[str]:

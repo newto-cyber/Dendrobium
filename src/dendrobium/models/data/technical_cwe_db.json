@@ -20,6 +20,7 @@
     "curation": {
       "native_checks.json": "71a173441271f916",
       "active_checks.json": "93dc20e63ec1abf1",
+      "nmap_checks.json": "807a1de74ebf188f",
       "severity_rules.json": "322799c0da59fad6",
       "compliance_rules.json": "47c840b7b0f3dffa"
     }
@@ -503,6 +504,50 @@
       "default_severity": "high",
       "escalations": [],
       "default_remediation": "Block public web access to .git, .env, .htaccess, and backup archives.",
+      "zap_alert_ids": []
+    }
+  ],
+  "nmap_checks": [
+    {
+      "check_id": "CRYP-WEAK-DH-PARAMS",
+      "module": "nmap",
+      "scan_scope": "baseline",
+      "wstg_id": "WSTG-CRYP-01",
+      "wstg_name": "Testing for Weak Transport Layer Security",
+      "wstg_category": "CRYP",
+      "cwe_id": "CWE-326",
+      "title": "Weak Diffie-Hellman (DH) TLS Parameters",
+      "default_severity": "high",
+      "escalations": [],
+      "default_remediation": "Configure 2048-bit or stronger Diffie-Hellman parameters or prefer ECDHE key exchange groups.",
+      "zap_alert_ids": []
+    },
+    {
+      "check_id": "CONF-HTTP-METHODS",
+      "module": "nmap",
+      "scan_scope": "baseline",
+      "wstg_id": "WSTG-CONF-06",
+      "wstg_name": "Test HTTP Methods",
+      "wstg_category": "CONF",
+      "cwe_id": "CWE-749",
+      "title": "Risky HTTP Methods Enabled",
+      "default_severity": "medium",
+      "escalations": [],
+      "default_remediation": "Disable unnecessary HTTP methods such as TRACE, PUT, DELETE, and WebDAV verbs on the web server.",
+      "zap_alert_ids": []
+    },
+    {
+      "check_id": "CRYP-EXPOSED-HTTP-PORT",
+      "module": "nmap",
+      "scan_scope": "baseline",
+      "wstg_id": "WSTG-CRYP-03",
+      "wstg_name": "Testing for Sensitive Information Sent via Unencrypted Channels",
+      "wstg_category": "CRYP",
+      "cwe_id": "CWE-319",
+      "title": "Plaintext HTTP Port Exposed Alongside HTTPS",
+      "default_severity": "medium",
+      "escalations": [],
+      "default_remediation": "Close plaintext HTTP port 80 or enforce a permanent 301/308 redirect to HTTPS with HSTS.",
       "zap_alert_ids": []
     }
   ],

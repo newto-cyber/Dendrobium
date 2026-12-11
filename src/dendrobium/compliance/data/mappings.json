@@ -20,6 +20,7 @@
     "curation": {
       "native_checks.json": "71a173441271f916",
       "active_checks.json": "93dc20e63ec1abf1",
+      "nmap_checks.json": "807a1de74ebf188f",
       "severity_rules.json": "322799c0da59fad6",
       "compliance_rules.json": "47c840b7b0f3dffa"
     }

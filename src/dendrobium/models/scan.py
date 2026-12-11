@@ -7,13 +7,13 @@ from typing import Any, Literal
 
 FindingStatus = Literal["fail", "pass", "not_applicable", "info"]
 SeverityLevel = Literal["critical", "high", "medium", "low", "info"]
-FindingSource = Literal["native", "zap"]
+FindingSource = Literal["native", "zap", "nmap"]
 ScanMode = Literal["baseline", "full"]
 
 SCHEMA_VERSION = "1.0"
 VALID_STATUSES: frozenset[str] = frozenset({"fail", "pass", "not_applicable", "info"})
 VALID_SEVERITIES: frozenset[str] = frozenset({"critical", "high", "medium", "low", "info"})
-VALID_SOURCES: frozenset[str] = frozenset({"native", "zap"})
+VALID_SOURCES: frozenset[str] = frozenset({"native", "zap", "nmap"})
 VALID_SCAN_MODES: frozenset[str] = frozenset({"baseline", "full"})
 
 

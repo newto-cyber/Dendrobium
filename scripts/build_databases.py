@@ -520,6 +520,7 @@ class BuildReport:
 def validate_curated_checks(
     native: list[dict[str, Any]],
     active: list[dict[str, Any]],
+    nmap: list[dict[str, Any]],
     wstg: dict[str, str],
     graph: CweGraph,
     zap_rules: list[ZapRule],
@@ -529,7 +530,7 @@ def validate_curated_checks(
     for rule in zap_rules:
         zap_by_plugin.setdefault(rule.plugin_id, []).append(rule)
     seen: set[str] = set()
-    for chk in [*native, *active]:
+    for chk in [*native, *active, *nmap]:
         cid = chk["check_id"]
         if cid in seen:
             report.errors.append(f"Duplicate curated check_id {cid}")
@@ -584,6 +585,7 @@ def _format_curated_check(
 def build_technical_db(
     native: list[dict[str, Any]],
     active: list[dict[str, Any]],
+    nmap: list[dict[str, Any]],
     severity_rules: dict[str, Any],
     compliance: dict[str, Any],
     asvs: list[AsvsRequirement],
@@ -604,7 +606,7 @@ def build_technical_db(
 
     # WSTG evidence per CWE: curated checks weigh more than ZAP tags.
     wstg_votes: dict[str, Counter[str]] = {}
-    for chk in [*native, *active]:
+    for chk in [*native, *active, *nmap]:
         wstg_votes.setdefault(chk["cwe_id"], Counter())[chk["wstg_id"]] += 3
     for rule in zap_rules:
         for w in rule.wstg_ids:
@@ -623,7 +625,7 @@ def build_technical_db(
 
     # Scope cwe_catalog to web/scanner/ASVS/compliance-reachable CWEs + full ancestor chains.
     seed_cwes: set[str] = set()
-    seed_cwes.update(chk["cwe_id"] for chk in [*native, *active])
+    seed_cwes.update(chk["cwe_id"] for chk in [*native, *active, *nmap])
     seed_cwes.update(r.cwe_id for r in zap_rules if r.cwe_id in graph)
     seed_cwes.update(cid for req in asvs for cid in req.cwe_ids if cid in graph)
     seed_cwes.update(c for c in promo["cwe_roots"] if c in graph)
@@ -653,6 +655,7 @@ def build_technical_db(
 
     native_out = [_format_curated_check(chk, wstg, "baseline") for chk in native]
     active_out = [_format_curated_check(chk, wstg, "full") for chk in active]
+    nmap_out = [_format_curated_check(chk, wstg, "baseline") for chk in nmap]
 
     zap_out = []
     for rule in zap_rules:
@@ -678,6 +681,7 @@ def build_technical_db(
 
     report.stats["native_checks"] = len(native_out)
     report.stats["active_checks"] = len(active_out)
+    report.stats["nmap_checks"] = len(nmap_out)
     report.stats["zap_rules"] = len(zap_out)
     report.stats["zap_rules_with_wstg"] = sum(1 for z in zap_out if z["wstg_ids"])
     report.stats["cwe_entries"] = len(cwe_catalog)
@@ -700,6 +704,7 @@ def build_technical_db(
         },
         "native_checks": native_out,
         "active_checks": active_out,
+        "nmap_checks": nmap_out,
         "zap_rules": zap_out,
         "cwe_catalog": cwe_catalog,
     }
@@ -708,6 +713,7 @@ def build_technical_db(
 def build_mappings(
     native: list[dict[str, Any]],
     active: list[dict[str, Any]],
+    nmap: list[dict[str, Any]],
     compliance: dict[str, Any],
     asvs: list[AsvsRequirement],
     graph: CweGraph,
@@ -715,7 +721,7 @@ def build_mappings(
     sources: dict[str, Any],
     report: BuildReport,
 ) -> dict[str, Any]:
-    all_curated = [*native, *active]
+    all_curated = [*native, *active, *nmap]
     max_depth = int(compliance["scoring"]["inheritance_max_depth"])
     frameworks_cfg = compliance["frameworks"]
 
@@ -889,6 +895,7 @@ def build(fetcher: SourceFetcher) -> tuple[dict[str, Any], dict[str, Any], Build
     report = BuildReport()
     native = load_json(CURATION_DIR / "native_checks.json")["checks"]
     active = load_json(CURATION_DIR / "active_checks.json")["checks"]
+    nmap = load_json(CURATION_DIR / "nmap_checks.json")["checks"]
     severity_rules = load_json(CURATION_DIR / "severity_rules.json")
     compliance = load_json(CURATION_DIR / "compliance_rules.json")
 
@@ -918,17 +925,30 @@ def build(fetcher: SourceFetcher) -> tuple[dict[str, Any], dict[str, Any], Build
             for name in (
                 "native_checks.json",
                 "active_checks.json",
+                "nmap_checks.json",
                 "severity_rules.json",
                 "compliance_rules.json",
             )
         },
     }
 
-    validate_curated_checks(native, active, wstg, graph, zap_rules, report)
+    validate_curated_checks(native, active, nmap, wstg, graph, zap_rules, report)
     tech_db = build_technical_db(
-        native, active, severity_rules, compliance, asvs, wstg, graph, zap_rules, sources, report
+        native,
+        active,
+        nmap,
+        severity_rules,
+        compliance,
+        asvs,
+        wstg,
+        graph,
+        zap_rules,
+        sources,
+        report,
     )
-    mappings = build_mappings(native, active, compliance, asvs, graph, zap_rules, sources, report)
+    mappings = build_mappings(
+        native, active, nmap, compliance, asvs, graph, zap_rules, sources, report
+    )
     return tech_db, mappings, report
 
 

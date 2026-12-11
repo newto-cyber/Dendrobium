@@ -1,0 +1,41 @@
+{
+  "_comment": "Curated defensive Nmap NSE and Layer 4 checks mapped to OWASP WSTG v4.2 and MITRE CWE. Validated by scripts/build_databases.py.",
+  "checks": [
+    {
+      "check_id": "CRYP-WEAK-DH-PARAMS",
+      "module": "nmap",
+      "wstg_id": "WSTG-CRYP-01",
+      "cwe_id": "CWE-326",
+      "title": "Weak Diffie-Hellman (DH) TLS Parameters",
+      "default_severity": "high",
+      "escalations": [],
+      "default_remediation": "Configure 2048-bit or stronger Diffie-Hellman parameters or prefer ECDHE key exchange groups.",
+      "zap_alert_ids": [],
+      "extra_controls": {}
+    },
+    {
+      "check_id": "CONF-HTTP-METHODS",
+      "module": "nmap",
+      "wstg_id": "WSTG-CONF-06",
+      "cwe_id": "CWE-749",
+      "title": "Risky HTTP Methods Enabled",
+      "default_severity": "medium",
+      "escalations": [],
+      "default_remediation": "Disable unnecessary HTTP methods such as TRACE, PUT, DELETE, and WebDAV verbs on the web server.",
+      "zap_alert_ids": [],
+      "extra_controls": {}
+    },
+    {
+      "check_id": "CRYP-EXPOSED-HTTP-PORT",
+      "module": "nmap",
+      "wstg_id": "WSTG-CRYP-03",
+      "cwe_id": "CWE-319",
+      "title": "Plaintext HTTP Port Exposed Alongside HTTPS",
+      "default_severity": "medium",
+      "escalations": [],
+      "default_remediation": "Close plaintext HTTP port 80 or enforce a permanent 301/308 redirect to HTTPS with HSTS.",
+      "zap_alert_ids": [],
+      "extra_controls": {}
+    }
+  ]
+}

@@ -30,6 +30,7 @@ class TestTechnicalCWECatalog(unittest.TestCase):
         self.assertEqual(self.catalog.schema_version, "2.0")
         self.assertEqual(len(self.catalog.native_checks), 15)
         self.assertEqual(len(self.catalog.active_checks), 7)
+        self.assertEqual(len(self.catalog.nmap_checks), 3)
         self.assertEqual(len(self.catalog.get_checks_for_mode("baseline")), 15)
         self.assertEqual(len(self.catalog.get_checks_for_mode("full")), 22)
         self.assertGreater(len(self.catalog.zap_rules), 500)
