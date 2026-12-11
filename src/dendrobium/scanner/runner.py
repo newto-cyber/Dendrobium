@@ -17,6 +17,8 @@ from dendrobium.scanner.baseline.probe import (
     collect_passive_snapshot,
 )
 from dendrobium.scanner.baseline.tls import evaluate_tls_checks
+from dendrobium.scanner.nmap.client import NmapClient, NmapScanResult
+from dendrobium.scanner.nmap.normalizer import apply_nmap_results
 from dendrobium.scanner.zap.client import ProgressCallback, ZapClient, ZapConfig
 from dendrobium.scanner.zap.normalizer import normalize_zap_alerts
 
@@ -39,6 +41,7 @@ def _execute_baseline_phase(
     *,
     timeout: float | None = None,
     snapshot: PassiveTargetSnapshot | None = None,
+    nmap_result: NmapScanResult | None = None,
     on_progress: ProgressCallback | None = None,
 ) -> tuple[PassiveTargetSnapshot, list[Finding]]:
     """Run passive HTTP/TLS collection and all 15 baseline checks with progress updates."""
@@ -76,6 +79,16 @@ def _execute_baseline_phase(
         f"Baseline Scan complete (HTTP {target_snapshot.status_code} -> "
         f"{target_snapshot.final_url}): {failed} failed, {passed} passed, {na} n/a",
     )
+
+    effective_nmap = nmap_result
+    if effective_nmap is None and snapshot is None and cfg.nmap.mode != "never":
+        effective_nmap = NmapClient(cfg.nmap).scan_target(
+            target_snapshot.final_url,
+            on_progress=on_progress,
+        )
+    if effective_nmap is not None:
+        findings = apply_nmap_results(findings, target_snapshot, effective_nmap, active_catalog)
+
     return target_snapshot, findings
 
 
@@ -86,6 +99,7 @@ def run_baseline_scan(
     timeout: float | None = None,
     on_progress: ProgressCallback | None = None,
     snapshot: PassiveTargetSnapshot | None = None,
+    nmap_result: NmapScanResult | None = None,
     catalog: TechnicalCWECatalog | None = None,
 ) -> ScanArtifact:
     """Execute passive OWASP WSTG baseline checks and return a normalized ScanArtifact."""
@@ -97,8 +111,15 @@ def run_baseline_scan(
         active_catalog,
         timeout=timeout,
         snapshot=snapshot,
+        nmap_result=nmap_result,
         on_progress=on_progress,
     )
+
+    executed_wstg: dict[str, None] = {}
+    for wid in active_catalog.get_wstg_ids_for_mode("baseline"):
+        executed_wstg.setdefault(wid, None)
+    for finding in findings:
+        executed_wstg.setdefault(finding.wstg_id, None)
 
     now = datetime.now(timezone.utc)
     metadata = ScanMetadata(
@@ -106,7 +127,7 @@ def run_baseline_scan(
         target=target_url,
         scan_mode="baseline",
         timestamp_utc=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        checks_executed=active_catalog.get_wstg_ids_for_mode("baseline"),
+        checks_executed=list(executed_wstg.keys()),
     )
     return ScanArtifact(scan_metadata=metadata, findings=findings)
 
@@ -119,6 +140,7 @@ def run_full_scan(
     zap_config: ZapConfig | None = None,
     on_progress: ProgressCallback | None = None,
     snapshot: PassiveTargetSnapshot | None = None,
+    nmap_result: NmapScanResult | None = None,
     raw_zap_alerts: Iterable[dict[str, Any]] | None = None,
     catalog: TechnicalCWECatalog | None = None,
 ) -> ScanArtifact:
@@ -131,6 +153,7 @@ def run_full_scan(
         active_catalog,
         timeout=timeout,
         snapshot=snapshot,
+        nmap_result=nmap_result,
         on_progress=on_progress,
     )
 
@@ -152,7 +175,7 @@ def run_full_scan(
     executed_wstg: dict[str, None] = {}
     for wid in active_catalog.get_wstg_ids_for_mode("baseline"):
         executed_wstg.setdefault(wid, None)
-    for finding in zap_findings:
+    for finding in all_findings:
         executed_wstg.setdefault(finding.wstg_id, None)
 
     now = datetime.now(timezone.utc)

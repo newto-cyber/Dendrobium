@@ -32,7 +32,9 @@ _ANSI_YELLOW = "\033[93m"
 _ANSI_CYAN = "\033[96m"
 _ANSI_DIM = "\033[2m"
 
-_PROGRESS_PCT_RE = re.compile(r"^(Baseline Scan|ZAP (?:Spider|Active Scan)) progress:\s*(\d+)%$")
+_PROGRESS_PCT_RE = re.compile(
+    r"^(Baseline Scan|Nmap Scan|ZAP (?:Spider|Active Scan)) progress:\s*(\d+)%$"
+)
 
 
 def _ensure_utf8(stream: TextIO) -> None:
@@ -132,7 +134,15 @@ def print_scan_progress(
             print(line, file=out)
         return
 
-    if cleaned.startswith(("Baseline Scan complete", "Auto-switched to OWASP ZAP daemon")):
+    if cleaned.startswith(
+        (
+            "Baseline Scan complete",
+            "Nmap Scan complete",
+            "Nmap not found",
+            "Nmap Scan skipped",
+            "Auto-switched to OWASP ZAP daemon",
+        )
+    ):
         print(f"[*] {cleaned}", file=out)
         return
 
