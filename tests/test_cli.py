@@ -430,6 +430,30 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(code_bad_script, 2)
         self.assertIn("Invalid Nmap script name", err_bad_script)
 
+    def test_zap_autostart_and_bin_cli_flags_validation(self) -> None:
+        parser = build_parser()
+        cfg = validate_args(
+            parser.parse_args(
+                [
+                    "-f",
+                    "https://example.com",
+                    "--no-zap-autostart",
+                    "--zap-bin",
+                    r"C:\Program Files\ZAP\Zed Attack Proxy\zap.bat",
+                ]
+            )
+        )
+        self.assertFalse(cfg.zap_auto_start)
+        self.assertEqual(cfg.zap_bin, r"C:\Program Files\ZAP\Zed Attack Proxy\zap.bat")
+
+        code_base, _, err_base = self._run_cli(["-b", "https://example.com", "--no-zap-autostart"])
+        self.assertEqual(code_base, 2)
+        self.assertIn("only be used with --full (-f)", err_base)
+
+        code_hist, _, err_hist = self._run_cli(["--history", "--zap-bin", "zap.bat"])
+        self.assertEqual(code_hist, 2)
+        self.assertIn("--history cannot be combined", err_hist)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -77,6 +77,8 @@ class CLIConfig:
     zap_url: str | None = None
     zap_api_key: str | None = None
     save_zap_key: bool = False
+    zap_auto_start: bool | None = None
+    zap_bin: str | None = None
     nmap_mode: NmapMode | None = None
     nmap_bin: str | None = None
     nmap_timeout: float | None = None
@@ -200,6 +202,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Remove the saved OWASP ZAP API key from local secure storage.",
     )
     parser.add_argument(
+        "--zap-bin",
+        default=None,
+        metavar="PATH",
+        help="Override path to the OWASP ZAP launcher (zap.bat / zap.sh) for -f mode.",
+    )
+    parser.add_argument(
+        "--no-zap-autostart",
+        action="store_true",
+        help="Disable automatic headless OWASP ZAP launch when no ZAP daemon is reachable.",
+    )
+    parser.add_argument(
         "--nmap",
         action="store_true",
         help="Require Nmap for deep TLS, HTTP methods, and exposed port checks during -b/-f.",
@@ -313,6 +326,8 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
                 ns.target is not None,
                 ns.zap_url is not None,
                 ns.zap_api_key is not None,
+                ns.zap_bin is not None,
+                ns.no_zap_autostart,
                 ns.nmap,
                 ns.no_nmap,
                 has_nmap_opts,
@@ -337,6 +352,8 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
                 ns.zap_api_key is not None,
                 ns.save_zap_key,
                 ns.clear_zap_key,
+                ns.zap_bin is not None,
+                ns.no_zap_autostart,
                 ns.nmap,
                 ns.no_nmap,
                 has_nmap_opts,
@@ -350,6 +367,11 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
     if ns.baseline and ns.full:
         raise CLIValidationError(
             "Cannot combine --baseline (-b) and --full (-f); choose one scan mode."
+        )
+
+    if (ns.zap_bin is not None or ns.no_zap_autostart) and not ns.full:
+        raise CLIValidationError(
+            "--zap-bin and --no-zap-autostart can only be used with --full (-f)."
         )
 
     if (ns.zap_url is not None or ns.zap_api_key is not None) and not (ns.full or ns.save_zap_key):
@@ -422,6 +444,7 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
             _parse_nmap_scripts_arg(ns.nmap_scripts) if ns.nmap_scripts is not None else None
         )
         nmap_check_http_port = False if ns.no_nmap_port_check else None
+        zap_auto_start = False if ns.no_zap_autostart else None
         return CLIConfig(
             mode=scan_mode,
             target_url=ns.target,
@@ -433,6 +456,8 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
             zap_url=ns.zap_url,
             zap_api_key=ns.zap_api_key,
             save_zap_key=ns.save_zap_key,
+            zap_auto_start=zap_auto_start,
+            zap_bin=ns.zap_bin,
             nmap_mode=nmap_mode,
             nmap_bin=ns.nmap_bin,
             nmap_timeout=nmap_timeout,
@@ -535,6 +560,8 @@ def dispatch(config: CLIConfig, *, store: ScanStore | None = None) -> int:
             config.config_path,
             zap_url=config.zap_url,
             zap_api_key=config.zap_api_key,
+            zap_auto_start=config.zap_auto_start,
+            zap_binary_path=config.zap_bin,
             nmap_mode=config.nmap_mode,
             nmap_binary_path=config.nmap_bin,
             nmap_timeout=config.nmap_timeout,
