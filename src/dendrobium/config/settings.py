@@ -1,4 +1,4 @@
-"""Centralized runtime settings loader (defaults -> file -> local ZAP -> stored -> env -> CLI)."""
+"""Centralized runtime settings loader (defaults -> config file -> env -> CLI)."""
 
 from __future__ import annotations
 
@@ -9,11 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
-import sys
 from typing import Any, Literal
-from xml.etree import ElementTree
-
-from dendrobium.config.credentials import CredentialStoreError, load_zap_credentials
 
 DEFAULT_PROJECT_CONFIG_FILENAME = "dendrobium.json"
 NmapMode = Literal["auto", "always", "never"]
@@ -23,17 +19,6 @@ _NMAP_SCRIPT_RE = re.compile(r"^[+]?[A-Za-z0-9._-]+$")
 
 class SettingsError(Exception):
     """Raised when a settings file or environment variable contains invalid values."""
-
-
-@dataclass(frozen=True)
-class LocalZapConfig:
-    """Connection parameters discovered from a local OWASP ZAP config.xml file."""
-
-    host: str
-    port: int | None
-    api_key: str
-    disable_key: bool
-    source_path: Path
 
 
 @dataclass(frozen=True)
@@ -60,11 +45,6 @@ class ZapSettings:
     poll_interval: float
     spider_max_children: int
     alert_page_size: int
-    auto_discover_local: bool = True
-    fallback_ports: tuple[int, ...] = (8080, 8081, 8090)
-    probe_timeout: float = 2.0
-    allow_port_fallback: bool = True
-    auto_start: bool = True
     binary_path: str = ""
     startup_timeout: float = 90.0
 
@@ -95,99 +75,6 @@ class DendrobiumSettings:
     zap: ZapSettings
     nmap: NmapSettings
     storage: StorageSettings
-
-
-def default_local_zap_config_paths(
-    env: Mapping[str, str] | None = None,
-    platform: str | None = None,
-) -> tuple[Path, ...]:
-    """Return candidate platform-specific paths to OWASP ZAP's config.xml."""
-    active_env = env if env is not None else os.environ
-    active_platform = platform if platform is not None else sys.platform
-    if active_platform == "win32":
-        candidates: list[Path] = []
-        appdata = active_env.get("APPDATA", "").strip()
-        roaming_base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
-        candidates.append(roaming_base / "OWASP ZAP" / "config.xml")
-
-        userprofile = active_env.get("USERPROFILE", "").strip()
-        home_base = Path(userprofile) if userprofile else Path.home()
-        home_candidate = home_base / "OWASP ZAP" / "config.xml"
-        if home_candidate not in candidates:
-            candidates.append(home_candidate)
-        return tuple(candidates)
-    if active_platform == "darwin":
-        return (Path.home() / "Library" / "Application Support" / "ZAP" / "config.xml",)
-    return (Path.home() / ".ZAP" / "config.xml",)
-
-
-def default_local_zap_config_path(
-    env: Mapping[str, str] | None = None,
-    platform: str | None = None,
-) -> Path:
-    """Return the primary platform-specific default path to OWASP ZAP's config.xml."""
-    return default_local_zap_config_paths(env, platform)[0]
-
-
-def _xml_text(root: ElementTree.Element, xpath: str) -> str:
-    elem = root.find(xpath)
-    if elem is None or elem.text is None:
-        return ""
-    return elem.text.strip()
-
-
-def _normalize_local_host(raw_host: str) -> str:
-    cleaned = raw_host.strip()
-    if not cleaned or cleaned.lower() in {"localhost", "0.0.0.0", "::", "[::]"}:
-        return "127.0.0.1"
-    return cleaned
-
-
-def _parse_port(raw_port: str) -> int | None:
-    if not raw_port or not raw_port.isdigit():
-        return None
-    port = int(raw_port)
-    return port if 1 <= port <= 65535 else None
-
-
-def discover_local_zap_config(
-    config_xml_path: Path | None = None,
-    *,
-    env: Mapping[str, str] | None = None,
-) -> LocalZapConfig | None:
-    """Parse local OWASP ZAP config.xml if present; return None when missing or unreadable."""
-    candidates = (
-        (config_xml_path,) if config_xml_path is not None else default_local_zap_config_paths(env)
-    )
-    target_path = next((candidate for candidate in candidates if candidate.is_file()), None)
-    if target_path is None:
-        return None
-
-    try:
-        tree = ElementTree.parse(target_path)
-    except (OSError, ElementTree.ParseError):
-        return None
-
-    root = tree.getroot()
-    api_key = _xml_text(root, "./api/key")
-    disable_key = _xml_text(root, "./api/disablekey").lower() == "true"
-
-    port = _parse_port(_xml_text(root, "./network/localServers/mainProxy/port"))
-    if port is None:
-        port = _parse_port(_xml_text(root, "./proxy/port"))
-
-    raw_host = _xml_text(root, "./network/localServers/mainProxy/address")
-    if not raw_host:
-        raw_host = _xml_text(root, "./proxy/ip")
-    host = _normalize_local_host(raw_host)
-
-    return LocalZapConfig(
-        host=host,
-        port=port,
-        api_key=api_key,
-        disable_key=disable_key,
-        source_path=target_path,
-    )
 
 
 def _load_packaged_defaults() -> dict[str, Any]:
@@ -241,24 +128,6 @@ def _parse_bool(raw: Any, field_name: str) -> bool:
     raise SettingsError(f"Setting '{field_name}' must be a boolean, got {raw!r}")
 
 
-def _parse_fallback_ports(raw: Any, field_name: str) -> tuple[int, ...]:
-    if not isinstance(raw, list):
-        raise SettingsError(f"Setting '{field_name}' must be a list of ports, got {raw!r}")
-    ports: list[int] = []
-    for item in raw:
-        try:
-            port = int(item)
-        except (TypeError, ValueError) as exc:
-            raise SettingsError(f"Setting '{field_name}' contains invalid port {item!r}") from exc
-        if not (1 <= port <= 65535):
-            raise SettingsError(
-                f"Setting '{field_name}' port must be between 1 and 65535, got {port}"
-            )
-        if port not in ports:
-            ports.append(port)
-    return tuple(ports)
-
-
 def _parse_nmap_mode(raw: Any, field_name: str) -> NmapMode:
     val = str(raw).strip().lower()
     if val not in _VALID_NMAP_MODES:
@@ -296,7 +165,6 @@ def load_settings(
     *,
     zap_url: str | None = None,
     zap_api_key: str | None = None,
-    zap_auto_start: bool | None = None,
     zap_binary_path: str | None = None,
     nmap_mode: NmapMode | None = None,
     nmap_binary_path: str | None = None,
@@ -305,12 +173,10 @@ def load_settings(
     nmap_check_exposed_http_port: bool | None = None,
     env: Mapping[str, str] | None = None,
     auto_discover: bool = True,
-    credentials_path: Path | None = None,
 ) -> DendrobiumSettings:
-    """Resolve settings: defaults -> file -> local ZAP -> stored credentials -> env -> CLI."""
+    """Resolve settings in precedence order: defaults -> config file -> env -> CLI."""
     active_env = env if env is not None else os.environ
     merged = _load_packaged_defaults()
-    user_zap_raw: dict[str, Any] = {}
 
     resolved_cfg_path = config_path
     if resolved_cfg_path is None and active_env.get("DENDROBIUM_CONFIG"):
@@ -333,8 +199,6 @@ def load_settings(
             raise SettingsError(
                 f"Configuration file '{resolved_cfg_path}' must contain a JSON object"
             )
-        if isinstance(user_raw.get("zap"), dict):
-            user_zap_raw = dict(user_raw["zap"])
         merged = _deep_merge(merged, user_raw)
 
     base_raw = dict(merged.get("baseline", {}))
@@ -351,6 +215,8 @@ def load_settings(
         (base_raw, "min_hsts_max_age", ("DENDROBIUM_MIN_HSTS_MAX_AGE",)),
         (zap_raw, "base_url", ("DENDROBIUM_ZAP_URL", "ZAP_API_URL")),
         (zap_raw, "api_key", ("DENDROBIUM_ZAP_API_KEY", "ZAP_API_KEY")),
+        (zap_raw, "binary_path", ("DENDROBIUM_ZAP_BIN",)),
+        (zap_raw, "startup_timeout", ("DENDROBIUM_ZAP_STARTUP_TIMEOUT",)),
         (zap_raw, "request_timeout", ("DENDROBIUM_ZAP_REQUEST_TIMEOUT",)),
         (zap_raw, "spider_timeout", ("DENDROBIUM_ZAP_SPIDER_TIMEOUT",)),
         (zap_raw, "pscan_timeout", ("DENDROBIUM_ZAP_PSCAN_TIMEOUT",)),
@@ -358,12 +224,6 @@ def load_settings(
         (zap_raw, "poll_interval", ("DENDROBIUM_ZAP_POLL_INTERVAL",)),
         (zap_raw, "spider_max_children", ("DENDROBIUM_ZAP_SPIDER_MAX_CHILDREN",)),
         (zap_raw, "alert_page_size", ("DENDROBIUM_ZAP_ALERT_PAGE_SIZE",)),
-        (zap_raw, "auto_discover_local", ("DENDROBIUM_ZAP_AUTO_DISCOVER",)),
-        (zap_raw, "local_config_path", ("DENDROBIUM_ZAP_CONFIG_XML",)),
-        (zap_raw, "probe_timeout", ("DENDROBIUM_ZAP_PROBE_TIMEOUT",)),
-        (zap_raw, "auto_start", ("DENDROBIUM_ZAP_AUTO_START",)),
-        (zap_raw, "binary_path", ("DENDROBIUM_ZAP_BIN",)),
-        (zap_raw, "startup_timeout", ("DENDROBIUM_ZAP_STARTUP_TIMEOUT",)),
         (nmap_raw, "mode", ("DENDROBIUM_NMAP_MODE",)),
         (nmap_raw, "binary_path", ("DENDROBIUM_NMAP_BIN",)),
         (nmap_raw, "timeout", ("DENDROBIUM_NMAP_TIMEOUT",)),
@@ -378,53 +238,11 @@ def load_settings(
                 target_dict[field_key] = val
                 break
 
-    env_zap_url = bool(active_env.get("DENDROBIUM_ZAP_URL") or active_env.get("ZAP_API_URL"))
-    env_api_key = bool(active_env.get("DENDROBIUM_ZAP_API_KEY") or active_env.get("ZAP_API_KEY"))
-    explicit_zap_url = (zap_url is not None) or env_zap_url
-    explicit_api_key = (
-        (zap_api_key is not None)
-        or env_api_key
-        or bool(str(user_zap_raw.get("api_key", "")).strip())
-    )
-
-    auto_discover_local = _parse_bool(
-        zap_raw.get("auto_discover_local", True), "zap.auto_discover_local"
-    )
-    fallback_ports = _parse_fallback_ports(
-        zap_raw.get("fallback_ports", [8080, 8081, 8090]), "zap.fallback_ports"
-    )
-    probe_timeout = _parse_positive_float(zap_raw.get("probe_timeout", 2.0), "zap.probe_timeout")
-    local_config_path_str = str(zap_raw.get("local_config_path", "")).strip()
-
-    if (auto_discover and auto_discover_local) or local_config_path_str:
-        explicit_xml_path = Path(local_config_path_str) if local_config_path_str else None
-        local_zap = discover_local_zap_config(explicit_xml_path, env=active_env)
-        if local_zap is not None:
-            if not explicit_api_key and not local_zap.disable_key and local_zap.api_key:
-                zap_raw["api_key"] = local_zap.api_key
-            if not explicit_zap_url and local_zap.port is not None:
-                zap_raw["base_url"] = f"http://{local_zap.host}:{local_zap.port}"
-
-    if credentials_path is not None or auto_discover:
-        try:
-            stored_creds = load_zap_credentials(path=credentials_path, env=active_env)
-        except CredentialStoreError as exc:
-            raise SettingsError(
-                f"{exc} Run 'dendrobium --clear-zap-key' or 'dendrobium --save-zap-key' to reset."
-            ) from exc
-        if stored_creds is not None:
-            if not ((zap_api_key is not None) or env_api_key) and stored_creds.api_key:
-                zap_raw["api_key"] = stored_creds.api_key
-            if not explicit_zap_url and stored_creds.base_url:
-                zap_raw["base_url"] = stored_creds.base_url
-
     # Explicit CLI overrides (highest priority)
     if zap_url is not None:
         zap_raw["base_url"] = zap_url
     if zap_api_key is not None:
         zap_raw["api_key"] = zap_api_key
-    if zap_auto_start is not None:
-        zap_raw["auto_start"] = zap_auto_start
     if zap_binary_path is not None:
         zap_raw["binary_path"] = zap_binary_path
     if nmap_mode is not None:
@@ -453,8 +271,6 @@ def load_settings(
     )
 
     zap_base_url = str(zap_raw.get("base_url", "")).strip().rstrip("/")
-    if not zap_base_url:
-        raise SettingsError("Setting 'zap.base_url' must not be empty")
 
     zap_settings = ZapSettings(
         base_url=zap_base_url,
@@ -472,11 +288,6 @@ def load_settings(
             zap_raw.get("spider_max_children"), "zap.spider_max_children", allow_zero=True
         ),
         alert_page_size=_parse_positive_int(zap_raw.get("alert_page_size"), "zap.alert_page_size"),
-        auto_discover_local=auto_discover_local,
-        fallback_ports=fallback_ports,
-        probe_timeout=probe_timeout,
-        allow_port_fallback=not explicit_zap_url,
-        auto_start=_parse_bool(zap_raw.get("auto_start", True), "zap.auto_start"),
         binary_path=str(zap_raw.get("binary_path", "")).strip(),
         startup_timeout=_parse_positive_float(
             zap_raw.get("startup_timeout", 90.0), "zap.startup_timeout"

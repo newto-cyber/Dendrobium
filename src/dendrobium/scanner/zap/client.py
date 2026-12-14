@@ -30,10 +30,6 @@ class ZapAuthError(ZapScannerError):
     """Raised when the OWASP ZAP daemon rejects the configured API key."""
 
 
-class _ZapConnectionError(ZapScannerError):
-    """Internal error raised when a ZAP endpoint is unreachable over TCP/HTTP."""
-
-
 def _default_zap_settings() -> ZapSettings:
     return load_settings(auto_discover=False).zap
 
@@ -53,14 +49,6 @@ class ZapConfig:
         default_factory=lambda: _default_zap_settings().spider_max_children
     )
     alert_page_size: int = field(default_factory=lambda: _default_zap_settings().alert_page_size)
-    fallback_ports: tuple[int, ...] = field(
-        default_factory=lambda: _default_zap_settings().fallback_ports
-    )
-    probe_timeout: float = field(default_factory=lambda: _default_zap_settings().probe_timeout)
-    allow_port_fallback: bool = field(
-        default_factory=lambda: _default_zap_settings().allow_port_fallback
-    )
-    auto_start: bool = field(default_factory=lambda: _default_zap_settings().auto_start)
     binary_path: str = field(default_factory=lambda: _default_zap_settings().binary_path)
     startup_timeout: float = field(default_factory=lambda: _default_zap_settings().startup_timeout)
 
@@ -77,10 +65,6 @@ class ZapConfig:
             poll_interval=zap_settings.poll_interval,
             spider_max_children=zap_settings.spider_max_children,
             alert_page_size=zap_settings.alert_page_size,
-            fallback_ports=zap_settings.fallback_ports,
-            probe_timeout=zap_settings.probe_timeout,
-            allow_port_fallback=zap_settings.allow_port_fallback,
-            auto_start=zap_settings.auto_start,
             binary_path=zap_settings.binary_path,
             startup_timeout=zap_settings.startup_timeout,
         )
@@ -113,7 +97,6 @@ class ZapClient:
             self.config = config
         self._active_base_url = self.config.base_url.rstrip("/")
         self._active_api_key = self.config.api_key
-        self._custom_http_get = http_get is not None
         self._http_get = http_get if http_get is not None else _default_http_get
         self._sleep = sleep_fn
         self._clock = clock_fn
@@ -148,15 +131,14 @@ class ZapClient:
             if exc.code in (401, 403) or "bad_api_key" in body.lower():
                 raise ZapAuthError(
                     "OWASP ZAP rejected the API request (HTTP "
-                    f"{exc.code}). Run 'dendrobium --save-zap-key' to store your API key "
-                    "securely, set DENDROBIUM_ZAP_API_KEY, or pass --zap-api-key."
+                    f"{exc.code}). Set DENDROBIUM_ZAP_API_KEY or pass --zap-api-key."
                 ) from exc
             raise ZapScannerError(
                 f"OWASP ZAP API error on {path}: HTTP {exc.code} {body}".strip()
             ) from exc
         except (urllib.error.URLError, OSError) as exc:
             reason = getattr(exc, "reason", exc)
-            raise _ZapConnectionError(
+            raise ZapScannerError(
                 f"Unable to reach OWASP ZAP daemon at {base_url} ({reason}). "
                 "Ensure ZAP is running at the configured zap.base_url (in dendrobium.json, "
                 "DENDROBIUM_ZAP_URL, or --zap-url)."
@@ -174,8 +156,7 @@ class ZapClient:
             if str(payload["code"]).lower() == "bad_api_key":
                 raise ZapAuthError(
                     f"OWASP ZAP API error ({payload['code']}): {payload['message']}. "
-                    "Run 'dendrobium --save-zap-key' to store your API key securely, "
-                    "set DENDROBIUM_ZAP_API_KEY, or pass --zap-api-key."
+                    "Set DENDROBIUM_ZAP_API_KEY or pass --zap-api-key."
                 )
             raise ZapScannerError(f"OWASP ZAP API error ({payload['code']}): {payload['message']}")
         return payload
@@ -185,46 +166,10 @@ class ZapClient:
     ) -> dict[str, Any]:
         return self._request_json_at(self._active_base_url, path, params)
 
-    def resolve_endpoint(self, *, on_progress: ProgressCallback | None = None) -> str:
-        """Probe active/fallback local ZAP endpoints and return the detected ZAP version."""
-        initial_url = self._active_base_url
-        candidates: list[str] = [initial_url]
-        if self.config.allow_port_fallback:
-            for port in self.config.fallback_ports:
-                cand = f"http://127.0.0.1:{port}"
-                if cand not in candidates:
-                    candidates.append(cand)
-
-        probe_timeout = (
-            min(self.config.probe_timeout, self.config.request_timeout)
-            if len(candidates) > 1
-            else self.config.request_timeout
-        )
-
-        last_exc: _ZapConnectionError | None = None
-        for candidate in candidates:
-            try:
-                res = self._request_json_at(
-                    candidate, "/JSON/core/view/version/", timeout=probe_timeout
-                )
-            except _ZapConnectionError as exc:
-                last_exc = exc
-                continue
-
-            self._active_base_url = candidate
-            if candidate != initial_url and on_progress is not None:
-                on_progress(f"Auto-switched to OWASP ZAP daemon at {candidate}")
-            return str(res.get("version", "unknown"))
-
-        tried = ", ".join(candidates)
-        detail = f" ({last_exc})" if last_exc is not None and len(candidates) == 1 else ""
-        raise ZapScannerError(
-            f"Unable to reach OWASP ZAP daemon (tried: {tried}){detail}. "
-            "Ensure ZAP is running or pass --zap-url."
-        ) from last_exc
-
     def get_version(self) -> str:
         """Verify connectivity and return the running OWASP ZAP version."""
+        if not self._active_base_url:
+            raise ZapScannerError("No external zap.base_url configured.")
         res = self._request_json("/JSON/core/view/version/")
         return str(res.get("version", "unknown"))
 
@@ -376,42 +321,33 @@ class ZapClient:
         *,
         on_progress: ProgressCallback | None = None,
     ) -> list[dict[str, Any]]:
-        """Run full ZAP workflow, auto-starting a local headless daemon if none is reachable."""
-        try:
-            version = self.resolve_endpoint(on_progress=on_progress)
+        """Run full ZAP workflow via managed headless daemon or explicit external URL."""
+        if self.config.base_url:
+            version = self.get_version()
             return self._run_scan_sequence(target_url, version, on_progress=on_progress)
-        except ZapAuthError:
-            raise
-        except ZapScannerError:
-            can_autostart = (
-                self.config.auto_start
-                and self.config.allow_port_fallback
-                and (not self._custom_http_get or self._daemon_factory is not None)
-            )
-            if not can_autostart:
-                raise
-            resolver = (
-                self._binary_resolver if self._binary_resolver is not None else find_zap_binary
-            )
-            binary = resolver(self.config.binary_path)
-            if not binary:
-                raise
 
-            factory = self._daemon_factory if self._daemon_factory is not None else ManagedZapDaemon
-            prev_url = self._active_base_url
-            prev_key = self._active_api_key
-            with factory(
-                binary,
-                startup_timeout=self.config.startup_timeout,
-                request_timeout=self.config.request_timeout,
-                on_progress=on_progress,
-            ) as daemon:
-                self._active_base_url = daemon.base_url
-                self._active_api_key = daemon.api_key
-                try:
-                    return self._run_scan_sequence(
-                        target_url, daemon.version, on_progress=on_progress
-                    )
-                finally:
-                    self._active_base_url = prev_url
-                    self._active_api_key = prev_key
+        resolver = self._binary_resolver if self._binary_resolver is not None else find_zap_binary
+        binary = resolver(self.config.binary_path)
+        if not binary:
+            raise ZapScannerError(
+                "OWASP ZAP executable (zap.bat / zap.sh) not found. Install OWASP ZAP "
+                "(https://www.zaproxy.org/download/), pass --zap-bin <path>, or connect to "
+                "a running/Docker instance with --zap-url <url>."
+            )
+
+        factory = self._daemon_factory if self._daemon_factory is not None else ManagedZapDaemon
+        prev_url = self._active_base_url
+        prev_key = self._active_api_key
+        with factory(
+            binary,
+            startup_timeout=self.config.startup_timeout,
+            request_timeout=self.config.request_timeout,
+            on_progress=on_progress,
+        ) as daemon:
+            self._active_base_url = daemon.base_url
+            self._active_api_key = daemon.api_key
+            try:
+                return self._run_scan_sequence(target_url, daemon.version, on_progress=on_progress)
+            finally:
+                self._active_base_url = prev_url
+                self._active_api_key = prev_key

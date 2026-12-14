@@ -226,67 +226,49 @@ class TestZapNormalizerAndClient(unittest.TestCase):
                 io.BytesIO(b'{"code":"bad_api_key"}'),  # type: ignore[arg-type]
             )
 
-        client_403 = ZapClient(ZapConfig(api_key="wrong"), http_get=fail_auth)
-        with self.assertRaises(ZapScannerError) as ctx_403:
+        client_403 = ZapClient(
+            ZapConfig(base_url="http://127.0.0.1:8080", api_key="wrong"), http_get=fail_auth
+        )
+        with self.assertRaises(ZapAuthError) as ctx_403:
             client_403.get_version()
         self.assertIn("--zap-api-key", str(ctx_403.exception))
 
-    def test_zap_client_auto_switches_fallback_port_and_respects_explicit_url_guardrail(
-        self,
-    ) -> None:
-        progress: list[str] = []
+    def test_zap_client_external_url_connects_directly(self) -> None:
         seen_urls: list[str] = []
+        seen_headers: list[dict[str, str]] = []
 
-        def fake_get_8081(url: str, headers: dict[str, str], timeout: float) -> bytes:
+        def fake_get_8090(url: str, headers: dict[str, str], timeout: float) -> bytes:
             seen_urls.append(url)
+            seen_headers.append(dict(headers))
             parsed = urllib.parse.urlparse(url)
-            if parsed.port == 8080:
-                raise urllib.error.URLError("Connection refused")
+            if parsed.port != 8090:
+                raise AssertionError(f"Expected port 8090, got {url}")
             if parsed.path.endswith("/core/view/version/"):
-                return json.dumps({"version": "2.17.0"}).encode("utf-8")
+                return json.dumps({"version": "2.17.1"}).encode("utf-8")
             if parsed.path.endswith("/core/action/accessUrl/"):
                 return json.dumps({"Result": "OK"}).encode("utf-8")
-            if parsed.path.endswith("/spider/action/scan/"):
+            if parsed.path.endswith(("/spider/action/scan/", "/ascan/action/scan/")):
                 return json.dumps({"scan": "1"}).encode("utf-8")
-            if parsed.path.endswith("/spider/view/status/"):
+            if parsed.path.endswith(("/spider/view/status/", "/ascan/view/status/")):
                 return json.dumps({"status": "100"}).encode("utf-8")
             if parsed.path.endswith("/pscan/view/recordsToScan/"):
                 return json.dumps({"recordsToScan": "0"}).encode("utf-8")
-            if parsed.path.endswith("/ascan/action/scan/"):
-                return json.dumps({"scan": "2"}).encode("utf-8")
-            if parsed.path.endswith("/ascan/view/status/"):
-                return json.dumps({"status": "100"}).encode("utf-8")
             if parsed.path.endswith("/core/view/alerts/"):
                 return json.dumps({"alerts": []}).encode("utf-8")
             raise AssertionError(f"Unexpected path: {parsed.path}")
 
-        auto_cfg = ZapConfig(
-            base_url="http://127.0.0.1:8080",
-            fallback_ports=(8080, 8081, 8090),
-            allow_port_fallback=True,
+        ext_cfg = ZapConfig(
+            base_url="http://127.0.0.1:8090",
+            api_key="docker-key",
             poll_interval=0.0,
         )
-        client = ZapClient(auto_cfg, http_get=fake_get_8081, sleep_fn=lambda _: None)
-        alerts = client.scan_target("http://localhost:3000", on_progress=progress.append)
+        client = ZapClient(ext_cfg, http_get=fake_get_8090, sleep_fn=lambda _: None)
+        alerts = client.scan_target("http://localhost:3000")
         self.assertEqual(alerts, [])
+        self.assertTrue(all(h.get("X-ZAP-API-Key") == "docker-key" for h in seen_headers))
         self.assertTrue(
-            any("Auto-switched to OWASP ZAP daemon at http://127.0.0.1:8081" in m for m in progress)
+            any(u.startswith("http://127.0.0.1:8090/JSON/core/view/alerts/") for u in seen_urls)
         )
-        self.assertTrue(
-            any(u.startswith("http://127.0.0.1:8081/JSON/core/view/alerts/") for u in seen_urls)
-        )
-
-        # Explicit --zap-url disables fallback port switching
-        strict_cfg = ZapConfig(
-            base_url="http://127.0.0.1:8080",
-            fallback_ports=(8080, 8081, 8090),
-            allow_port_fallback=False,
-        )
-        strict_client = ZapClient(strict_cfg, http_get=fake_get_8081)
-        with self.assertRaises(ZapScannerError) as ctx:
-            strict_client.resolve_endpoint()
-        self.assertIn("http://127.0.0.1:8080", str(ctx.exception))
-        self.assertNotIn("8081", str(ctx.exception))
 
     def test_full_scan_expands_compliance_coverage_over_baseline(self) -> None:
         hardened_snap = PassiveTargetSnapshot(
@@ -414,7 +396,7 @@ class TestZapNormalizerAndClient(unittest.TestCase):
             ):
                 pass
 
-    def test_zap_client_autostarts_headless_daemon_and_respects_guardrails(self) -> None:
+    def test_zap_client_managed_headless_default_and_missing_binary_error(self) -> None:
         daemon_state = {"entered": 0, "exited": 0}
         seen_api_keys: list[str] = []
 
@@ -433,32 +415,24 @@ class TestZapNormalizerAndClient(unittest.TestCase):
 
         def fake_http(url: str, headers: dict[str, str], timeout: float) -> bytes:
             parsed = urllib.parse.urlparse(url)
-            if parsed.port in (8080, 8081, 8090):
-                raise urllib.error.URLError("Connection refused")
-            if parsed.port == 55555:
-                seen_api_keys.append(headers.get("X-ZAP-API-Key", ""))
-                if parsed.path.endswith("/core/action/accessUrl/"):
-                    return json.dumps({"Result": "OK"}).encode("utf-8")
-                if parsed.path.endswith(("/spider/action/scan/", "/ascan/action/scan/")):
-                    return json.dumps({"scan": "1"}).encode("utf-8")
-                if parsed.path.endswith(("/spider/view/status/", "/ascan/view/status/")):
-                    return json.dumps({"status": "100"}).encode("utf-8")
-                if parsed.path.endswith("/pscan/view/recordsToScan/"):
-                    return json.dumps({"recordsToScan": "0"}).encode("utf-8")
-                if parsed.path.endswith("/core/view/alerts/"):
-                    return json.dumps({"alerts": []}).encode("utf-8")
+            if parsed.port != 55555:
+                raise AssertionError(f"Expected ephemeral daemon port 55555, got {url}")
+            seen_api_keys.append(headers.get("X-ZAP-API-Key", ""))
+            if parsed.path.endswith("/core/action/accessUrl/"):
+                return json.dumps({"Result": "OK"}).encode("utf-8")
+            if parsed.path.endswith(("/spider/action/scan/", "/ascan/action/scan/")):
+                return json.dumps({"scan": "1"}).encode("utf-8")
+            if parsed.path.endswith(("/spider/view/status/", "/ascan/view/status/")):
+                return json.dumps({"status": "100"}).encode("utf-8")
+            if parsed.path.endswith("/pscan/view/recordsToScan/"):
+                return json.dumps({"recordsToScan": "0"}).encode("utf-8")
+            if parsed.path.endswith("/core/view/alerts/"):
+                return json.dumps({"alerts": []}).encode("utf-8")
             raise AssertionError(f"Unexpected request: {url}")
 
-        cfg = ZapConfig(
-            base_url="http://127.0.0.1:8080",
-            api_key="old-key",
-            fallback_ports=(8080, 8081, 8090),
-            allow_port_fallback=True,
-            auto_start=True,
-            poll_interval=0.0,
-        )
+        managed_cfg = ZapConfig(base_url="", api_key="", poll_interval=0.0)
         client = ZapClient(
-            cfg,
+            managed_cfg,
             http_get=fake_http,
             sleep_fn=lambda _: None,
             daemon_factory=_FakeDaemon,
@@ -470,40 +444,16 @@ class TestZapNormalizerAndClient(unittest.TestCase):
         self.assertTrue(seen_api_keys)
         self.assertTrue(all(k == "one-time-ephemeral-key" for k in seen_api_keys))
 
-        # Disabled auto_start or explicit allow_port_fallback=False must NOT spawn daemon
-        no_auto = ZapClient(
-            ZapConfig(
-                base_url="http://127.0.0.1:8080",
-                fallback_ports=(8080,),
-                allow_port_fallback=True,
-                auto_start=False,
-            ),
-            http_get=fake_http,
+        # Missing binary raises actionable ZapScannerError
+        missing_client = ZapClient(
+            managed_cfg,
             daemon_factory=_FakeDaemon,
-            binary_resolver=lambda _p: "zap.bat",
+            binary_resolver=lambda _p: None,
         )
-        with self.assertRaises(ZapScannerError):
-            no_auto.scan_target("http://localhost:3000")
-        self.assertEqual(daemon_state["entered"], 1)
-
-        # Auth rejection from a running ZAP must raise ZapAuthError instead of auto-starting
-        def auth_fail(url: str, headers: dict[str, str], timeout: float) -> bytes:
-            raise urllib.error.HTTPError(
-                url,
-                403,
-                "Forbidden",
-                None,
-                io.BytesIO(b'{"code":"bad_api_key"}'),  # type: ignore[arg-type]
-            )
-
-        auth_client = ZapClient(
-            cfg,
-            http_get=auth_fail,
-            daemon_factory=_FakeDaemon,
-            binary_resolver=lambda _p: "zap.bat",
-        )
-        with self.assertRaises(ZapAuthError):
-            auth_client.scan_target("http://localhost:3000")
+        with self.assertRaises(ZapScannerError) as ctx:
+            missing_client.scan_target("http://localhost:3000")
+        self.assertIn("--zap-bin", str(ctx.exception))
+        self.assertIn("--zap-url", str(ctx.exception))
         self.assertEqual(daemon_state["entered"], 1)
 
 
