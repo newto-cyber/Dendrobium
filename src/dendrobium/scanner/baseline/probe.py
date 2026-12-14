@@ -223,7 +223,9 @@ def _execute_http_get(
         redirect_tracker,
         urllib.request.HTTPSHandler(context=ssl_context),
     )
-    req = urllib.request.Request(
+    if urlparse(target_url).scheme.lower() not in {"http", "https"}:
+        raise ScanConnectionError(f"Unsupported URL scheme for '{target_url}'")
+    req = urllib.request.Request(  # noqa: S310
         target_url,
         method="GET",
         headers={

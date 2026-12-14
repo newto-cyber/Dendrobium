@@ -15,6 +15,7 @@ import tempfile
 import time
 from typing import Any, TextIO
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ProgressCallback = Callable[[str], None]
@@ -27,8 +28,10 @@ _SHUTDOWN_WAIT_TIMEOUT = 15.0
 
 
 def _default_http_get(url: str, headers: dict[str, str], timeout: float) -> bytes:
-    req = urllib.request.Request(url, method="GET", headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    if urllib.parse.urlsplit(url).scheme.lower() not in {"http", "https"}:
+        raise ValueError(f"Unsupported URL scheme: {url}")
+    req = urllib.request.Request(url, method="GET", headers=headers)  # noqa: S310
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
         return resp.read()
 
 
@@ -284,11 +287,15 @@ class ManagedZapDaemon:
 
             if proc.poll() is None:
                 if sys.platform == "win32":
-                    subprocess.run(
-                        ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                        capture_output=True,
-                        check=False,
-                    )
+                    taskkill = shutil.which("taskkill")
+                    if taskkill:
+                        subprocess.run(  # noqa: S603
+                            [taskkill, "/T", "/F", "/PID", str(proc.pid)],
+                            capture_output=True,
+                            check=False,
+                        )
+                    else:
+                        proc.kill()
                     try:
                         proc.wait(timeout=5)
                     except subprocess.TimeoutExpired:

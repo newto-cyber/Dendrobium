@@ -39,6 +39,7 @@ from pathlib import Path
 import re
 import sys
 from typing import Any
+import urllib.parse
 import urllib.request
 from xml.etree import ElementTree
 import zipfile
@@ -126,8 +127,10 @@ class SourceFetcher:
         token = os.environ.get("GITHUB_TOKEN")
         if token and url.startswith("https://api.github.com/"):
             headers["Authorization"] = f"Bearer {token}"
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+        if urllib.parse.urlsplit(url).scheme.lower() not in {"http", "https"}:
+            raise BuildError(f"Unsupported URL scheme: {url}")
+        req = urllib.request.Request(url, headers=headers)  # noqa: S310
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:  # noqa: S310
             return resp.read()
 
     def _github_commit(self, repo: str, ref: str) -> str:
@@ -349,7 +352,7 @@ def parse_cwe(zip_bytes: bytes) -> tuple[dict[str, CweEntry], dict[str, str]]:
         if len(xml_names) != 1:
             raise BuildError(f"Unexpected CWE archive contents: {zf.namelist()}")
         xml_bytes = zf.read(xml_names[0])
-    root = ElementTree.fromstring(xml_bytes)
+    root = ElementTree.fromstring(xml_bytes)  # noqa: S314
     ns_match = re.match(r"\{(.*)\}", root.tag)
     ns = {"c": ns_match.group(1)} if ns_match else {}
     prefix = "c:" if ns else ""

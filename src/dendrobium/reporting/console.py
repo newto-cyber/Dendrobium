@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
+import contextlib
+import ctypes
 import os
 from pathlib import Path
 import re
@@ -41,10 +43,8 @@ def _ensure_utf8(stream: TextIO) -> None:
     """Configure stream for UTF-8 output when supported by the runtime."""
     reconfigure = getattr(stream, "reconfigure", None)
     if callable(reconfigure):
-        try:
+        with contextlib.suppress(OSError, ValueError):
             reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
 
 
 def _supports_color(stream: TextIO) -> bool:
@@ -57,8 +57,14 @@ def _supports_color(stream: TextIO) -> bool:
 
 def _enable_windows_ansi() -> None:
     """Enable VT100 ANSI escape processing on Windows consoles."""
-    if sys.platform == "win32":
-        os.system("")
+    if sys.platform != "win32":
+        return
+    with contextlib.suppress(AttributeError, OSError):
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)
 
 
 def _colorize(text: str, color: str, stream: TextIO) -> str:

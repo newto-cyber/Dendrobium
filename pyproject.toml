@@ -39,10 +39,14 @@ select = [
     "I",   # isort (deterministic import ordering to prevent merge conflicts)
     "UP",  # pyupgrade
     "B",   # flake8-bugbear
+    "S",   # flake8-bandit security checks
 ]
 ignore = [
     "E501", # line length enforced by formatter; avoids manual string-splitting conflicts
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["dendrobium"]

@@ -412,7 +412,8 @@ def _finalize_scan_output(
 ) -> int:
     from dendrobium.models.scan import ScanArtifact
 
-    assert isinstance(artifact, ScanArtifact)
+    if not isinstance(artifact, ScanArtifact):
+        raise TypeError(f"Expected ScanArtifact, got {type(artifact).__name__}")
     saved_path = active_store.save(artifact)
     print_scan_summary(artifact, saved_path, verbose=config.verbose)
 
@@ -454,7 +455,8 @@ def dispatch(config: CLIConfig, *, store: ScanStore | None = None) -> int:
         return 0
 
     if config.mode == "baseline":
-        assert config.target_url is not None
+        if config.target_url is None:
+            raise ValueError("Baseline scan requires a target URL")
         print_info(f"Starting Baseline passive WSTG scan against {config.target_url}")
         print_verbose(
             f"Verbose output enabled; scan mode=baseline, nmap={settings.nmap.mode}",
@@ -472,7 +474,8 @@ def dispatch(config: CLIConfig, *, store: ScanStore | None = None) -> int:
         return _finalize_scan_output(artifact, config, active_store)
 
     if config.mode == "full":
-        assert config.target_url is not None
+        if config.target_url is None:
+            raise ValueError("Full scan requires a target URL")
         zap_cfg = ZapConfig.from_settings(settings.zap)
         zap_mode_desc = f"external ({zap_cfg.base_url})" if zap_cfg.base_url else "managed headless"
         print_info(f"Starting Full active scan (OWASP ZAP + baseline) against {config.target_url}")

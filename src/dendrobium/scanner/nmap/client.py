@@ -354,7 +354,8 @@ def parse_nmap_xml(
     if not xml_text.strip():
         raise NmapScannerError("Nmap produced empty XML output.")
     try:
-        root = ElementTree.fromstring(xml_text)
+        # Local Nmap XML output; Python stdlib Expat disables external entity resolution.
+        root = ElementTree.fromstring(xml_text)  # noqa: S314
     except ElementTree.ParseError as exc:
         raise NmapScannerError(f"Failed to parse Nmap XML output: {exc}") from exc
 
@@ -442,7 +443,7 @@ def parse_nmap_xml(
 
 
 def _default_run_subprocess(cmd: list[str], timeout: float) -> tuple[int, str, str]:
-    proc = subprocess.run(
+    proc = subprocess.run(  # noqa: S603
         cmd,
         capture_output=True,
         text=True,

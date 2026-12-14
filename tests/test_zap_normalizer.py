@@ -313,7 +313,7 @@ class TestZapNormalizerAndClient(unittest.TestCase):
         self.assertGreater(full_passed, base_passed)
 
     def test_build_zap_daemon_command_and_managed_lifecycle(self) -> None:
-        zap_home = Path("/tmp/zap-home")
+        zap_home = Path.cwd() / "zap-home"
         cmd = build_zap_daemon_command(
             r"C:\Program Files\ZAP\Zed Attack Proxy\zap.bat",
             port=54321,

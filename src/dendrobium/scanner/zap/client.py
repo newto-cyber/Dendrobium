@@ -71,8 +71,10 @@ class ZapConfig:
 
 
 def _default_http_get(url: str, headers: dict[str, str], timeout: float) -> bytes:
-    req = urllib.request.Request(url, method="GET", headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    if urllib.parse.urlsplit(url).scheme.lower() not in {"http", "https"}:
+        raise ValueError(f"Unsupported URL scheme: {url}")
+    req = urllib.request.Request(url, method="GET", headers=headers)  # noqa: S310
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
         return resp.read()
 
 
