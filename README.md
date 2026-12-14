@@ -135,6 +135,30 @@ Every `-b` or `-f` run persists a self-contained JSON scan artifact (e.g., `scan
 
 Storing `checks_executed` alongside CWE-normalized `findings` ensures the compliance mapper distinguishes between passed, failed, and untested controls (such as active checks omitted during a baseline scan) and allows older scans to be scored against updated framework mappings.
 
+## Releases & Verification
+
+Tagged releases (`v*`) publish prebuilt binaries and Python packages on the [GitHub Releases](https://github.com/newto-cyber/Dendrobium/releases) page:
+
+- `dendrobium-windows-x64.exe` — Standalone Windows x64 executable
+- `dendrobium-linux-x64.tar.gz` — Standalone Linux x64 archive
+- Python `.whl` / `.tar.gz` distributions and `SHA256SUMS.txt`
+
+Before any release is published, CI/CD runs Ruff security linting (`S` rules), `pip-audit` dependency auditing, Trivy vulnerability/secret/misconfiguration scans, isolated binary smoke tests (verifying bundled JSON data and Markdown export), ClamAV malware scanning plus Trivy scanning on all built executables and archives, and GitHub artifact build provenance attestation.
+
+Verify downloaded release assets before running them:
+
+```bash
+# Linux: verify checksum and GitHub build provenance attestation
+sha256sum -c SHA256SUMS.txt --ignore-missing
+gh attestation verify dendrobium-linux-x64.tar.gz --owner newto-cyber
+```
+
+```powershell
+# Windows PowerShell: inspect file hash against SHA256SUMS.txt and verify provenance
+Get-FileHash .\dendrobium-windows-x64.exe -Algorithm SHA256
+gh attestation verify .\dendrobium-windows-x64.exe --owner newto-cyber
+```
+
 ## MVP Scope (v1.0)
 
 - 10-15 high-signal, automatable WSTG checks across `WSTG-CONF`, `WSTG-CRYP`, `WSTG-SESS`, and `WSTG-INPV`.
