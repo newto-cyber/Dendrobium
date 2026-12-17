@@ -35,9 +35,7 @@
       "escalations": [],
       "default_remediation": "Return Strict-Transport-Security: max-age=31536000; includeSubDomains on all HTTPS responses.",
       "zap_alert_ids": ["10035"],
-      "extra_controls": {
-        "asvs": ["V14.4.5"]
-      }
+      "extra_controls": {}
     },
     {
       "check_id": "CONF-CSP",

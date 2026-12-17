@@ -17,12 +17,16 @@
     "owasp_zap_alerts": {
       "commit": "8bbc7194514e92b4b5edba04023165b4bfe5e400"
     },
+    "opencre": {
+      "cres": 522,
+      "wstg_mapped": 53
+    },
     "curation": {
-      "native_checks.json": "71a173441271f916",
+      "native_checks.json": "c478c43e8c8a680e",
       "active_checks.json": "93dc20e63ec1abf1",
       "nmap_checks.json": "807a1de74ebf188f",
       "severity_rules.json": "322799c0da59fad6",
-      "compliance_rules.json": "47c840b7b0f3dffa"
+      "compliance_rules.json": "513c264777d12861"
     }
   },
   "scoring": {
@@ -1428,11 +1432,6 @@
     }
   },
   "check_overrides": {
-    "CONF-HSTS": {
-      "asvs": [
-        "V14.4.5"
-      ]
-    },
     "CONF-CSP": {
       "asvs": [
         "V14.4.3"
@@ -1452,8 +1451,504 @@
       ]
     }
   },
+  "wstg_mappings": {
+    "WSTG-ATHN-01": {
+      "asvs": [
+        "V2.5.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-ATHN-02": {
+      "asvs": [
+        "V2.5.5"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-ATHN-03": {
+      "asvs": [
+        "V2.2.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-ATHN-06": {
+      "asvs": [
+        "V8.2.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-ATHN-07": {
+      "asvs": [
+        "V2.1.5",
+        "V2.1.6",
+        "V2.1.11",
+        "V2.1.12"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-ATHN-08": {
+      "asvs": [
+        "V2.5.2"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-ATHN-09": {
+      "asvs": [
+        "V2.5.6"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-ATHZ-01": {
+      "asvs": [
+        "V12.3.1",
+        "V12.3.2",
+        "V12.3.3"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-ATHZ-02": {
+      "asvs": [
+        "V4.1.1",
+        "V4.1.2"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-ATHZ-03": {
+      "asvs": [
+        "V7.3.3"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-ATHZ-04": {
+      "asvs": [
+        "V4.2.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-BUSL-03": {
+      "asvs": [
+        "V7.3.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-BUSL-08": {
+      "asvs": [
+        "V12.5.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-BUSL-09": {
+      "asvs": [
+        "V12.1.1",
+        "V12.4.1",
+        "V12.4.2",
+        "V12.5.2",
+        "V12.6.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CLNT-01": {
+      "asvs": [
+        "V5.3.6",
+        "V14.4.3",
+        "V14.4.4"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CLNT-02": {
+      "asvs": [
+        "V5.2.4",
+        "V5.5.4"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CLNT-03": {
+      "asvs": [
+        "V5.2.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CLNT-04": {
+      "asvs": [
+        "V5.1.5"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CLNT-05": {
+      "asvs": [
+        "V5.2.8"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CLNT-07": {
+      "asvs": [
+        "V14.5.3"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CLNT-09": {
+      "asvs": [
+        "V14.4.7"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CLNT-12": {
+      "asvs": [
+        "V3.2.3",
+        "V8.2.2",
+        "V8.2.3"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CONF-03": {
+      "asvs": [
+        "V4.3.2"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CONF-04": {
+      "asvs": [
+        "V14.2.2"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CONF-06": {
+      "asvs": [
+        "V14.5.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CONF-07": {
+      "asvs": [
+        "V14.4.5"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CONF-10": {
+      "asvs": [
+        "V10.3.3"
+      ],
+      "iso27001": [
+        "A.8.20"
+      ],
+      "provenance": {
+        "asvs": "opencre",
+        "iso27001": "opencre"
+      }
+    },
+    "WSTG-CRYP-01": {
+      "asvs": [
+        "V9.1.1",
+        "V9.1.2",
+        "V9.1.3"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CRYP-02": {
+      "asvs": [
+        "V6.2.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CRYP-03": {
+      "asvs": [
+        "V8.3.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-CRYP-04": {
+      "asvs": [
+        "V3.5.3",
+        "V6.1.1",
+        "V6.1.2",
+        "V6.1.3",
+        "V6.2.2",
+        "V6.2.3",
+        "V6.2.5",
+        "V6.2.6",
+        "V6.2.7",
+        "V6.3.1",
+        "V6.3.2",
+        "V6.3.3"
+      ],
+      "iso27001": [
+        "A.8.24"
+      ],
+      "provenance": {
+        "asvs": "opencre",
+        "iso27001": "opencre"
+      }
+    },
+    "WSTG-ERRH-01": {
+      "asvs": [
+        "V4.1.5"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-IDNT-01": {
+      "asvs": [
+        "V4.1.3"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-INPV-01": {
+      "asvs": [
+        "V5.3.3",
+        "V14.4.3",
+        "V14.4.4"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-INPV-02": {
+      "asvs": [
+        "V14.4.3",
+        "V14.4.4"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-INPV-03": {
+      "asvs": [
+        "V13.2.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-INPV-04": {
+      "asvs": [
+        "V5.1.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-INPV-05": {
+      "asvs": [
+        "V5.3.4",
+        "V5.3.5"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-INPV-06": {
+      "asvs": [
+        "V5.3.7"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-INPV-07": {
+      "asvs": [
+        "V5.3.10",
+        "V5.5.2",
+        "V13.3.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-INPV-09": {
+      "asvs": [
+        "V5.3.10"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-INPV-10": {
+      "asvs": [
+        "V5.2.3"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-INPV-11": {
+      "asvs": [
+        "V5.2.6",
+        "V5.3.9"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-INPV-12": {
+      "asvs": [
+        "V5.3.8",
+        "V12.3.5"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-INPV-13": {
+      "asvs": [
+        "V5.4.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-INPV-18": {
+      "asvs": [
+        "V5.2.5"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-SESS-01": {
+      "asvs": [
+        "V3.2.2",
+        "V3.2.4",
+        "V3.5.2",
+        "V3.6.1",
+        "V3.7.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-SESS-02": {
+      "asvs": [
+        "V3.2.3",
+        "V3.4.1",
+        "V3.4.2",
+        "V3.4.3",
+        "V3.4.4",
+        "V3.4.5"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-SESS-03": {
+      "asvs": [
+        "V3.2.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-SESS-04": {
+      "asvs": [
+        "V3.1.1",
+        "V13.1.3"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-SESS-05": {
+      "asvs": [
+        "V4.2.2",
+        "V13.2.3"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-SESS-06": {
+      "asvs": [
+        "V3.3.1",
+        "V3.3.3",
+        "V3.3.4"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    },
+    "WSTG-SESS-07": {
+      "asvs": [
+        "V3.3.2"
+      ],
+      "provenance": {
+        "asvs": "opencre"
+      }
+    }
+  },
   "cwe_mappings": {
     "CWE-2": {
+      "asvs": [
+        "V1.4.4",
+        "V1.9.1",
+        "V1.10.1",
+        "V2.2.5",
+        "V2.3.1",
+        "V2.6.2",
+        "V2.9.2",
+        "V2.10.3",
+        "V8.3.1",
+        "V9.1.1",
+        "V9.2.2"
+      ],
       "pci_dss": [
         "2.2.6"
       ],
@@ -1461,6 +1956,7 @@
         "A.8.9"
       ],
       "provenance": {
+        "asvs": "grouping_members",
         "pci_dss": "direct",
         "iso27001": "direct"
       }
@@ -1511,8 +2007,16 @@
         "V8.1.5",
         "V8.1.6"
       ],
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "iso27001": [
+        "A.8.28"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "grouping_members",
+        "iso27001": "grouping_members"
       }
     },
     "CWE-20": {
@@ -1555,11 +2059,6 @@
       "asvs": [
         "V12.3.2"
       ],
-      "provenance": {
-        "asvs": "direct"
-      }
-    },
-    "CWE-74": {
       "pci_dss": [
         "6.2.4"
       ],
@@ -1567,6 +2066,23 @@
         "A.8.28"
       ],
       "provenance": {
+        "asvs": "direct",
+        "pci_dss": "direct",
+        "iso27001": "direct"
+      }
+    },
+    "CWE-74": {
+      "asvs": [
+        "V1.5.1"
+      ],
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "iso27001": [
+        "A.8.28"
+      ],
+      "provenance": {
+        "asvs": "inherited:CWE-707",
         "pci_dss": "direct",
         "iso27001": "direct"
       }
@@ -1638,6 +2154,9 @@
       }
     },
     "CWE-91": {
+      "asvs": [
+        "V1.5.1"
+      ],
       "pci_dss": [
         "6.2.4"
       ],
@@ -1645,6 +2164,7 @@
         "A.8.28"
       ],
       "provenance": {
+        "asvs": "inherited:CWE-707",
         "pci_dss": "direct",
         "iso27001": "direct"
       }
@@ -1750,11 +2270,27 @@
       "asvs": [
         "V7.3.1"
       ],
+      "pci_dss": [
+        "10.2.1"
+      ],
       "iso27001": [
         "A.8.15"
       ],
       "provenance": {
         "asvs": "direct",
+        "pci_dss": "direct",
+        "iso27001": "direct"
+      }
+    },
+    "CWE-119": {
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "iso27001": [
+        "A.8.28"
+      ],
+      "provenance": {
+        "pci_dss": "direct",
         "iso27001": "direct"
       }
     },
@@ -1763,16 +2299,32 @@
         "V5.4.1",
         "V14.1.2"
       ],
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "iso27001": [
+        "A.8.28"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "direct",
+        "iso27001": "direct"
       }
     },
     "CWE-134": {
       "asvs": [
         "V5.4.2"
       ],
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "iso27001": [
+        "A.8.28"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "direct",
+        "iso27001": "direct"
       }
     },
     "CWE-138": {
@@ -1819,8 +2371,16 @@
       "asvs": [
         "V5.4.3"
       ],
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "iso27001": [
+        "A.8.28"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "direct",
+        "iso27001": "direct"
       }
     },
     "CWE-200": {
@@ -2015,8 +2575,23 @@
       "asvs": [
         "V2.10.2"
       ],
+      "pci_dss": [
+        "4.2.1",
+        "6.2.4",
+        "8.3.1",
+        "8.3.2",
+        "8.3.6"
+      ],
+      "iso27001": [
+        "A.5.14",
+        "A.5.17",
+        "A.8.5",
+        "A.8.24"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "grouping_members",
+        "iso27001": "grouping_members"
       }
     },
     "CWE-256": {
@@ -2076,13 +2651,42 @@
         "iso27001": "direct"
       }
     },
+    "CWE-264": {
+      "asvs": [
+        "V1.4.4",
+        "V1.10.1"
+      ],
+      "pci_dss": [
+        "6.2.4",
+        "7.2.1"
+      ],
+      "iso27001": [
+        "A.5.15",
+        "A.8.3"
+      ],
+      "provenance": {
+        "asvs": "alias:CWE-284",
+        "pci_dss": "direct",
+        "iso27001": "direct"
+      }
+    },
     "CWE-265": {
       "asvs": [
         "V1.14.5",
         "V14.2.6"
       ],
+      "pci_dss": [
+        "6.2.4",
+        "7.2.1"
+      ],
+      "iso27001": [
+        "A.5.15",
+        "A.8.3"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "grouping_members",
+        "iso27001": "grouping_members"
       }
     },
     "CWE-272": {
@@ -2107,8 +2711,18 @@
       "asvs": [
         "V1.4.5"
       ],
+      "pci_dss": [
+        "6.2.4",
+        "7.2.1"
+      ],
+      "iso27001": [
+        "A.5.15",
+        "A.8.3"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "grouping_members",
+        "iso27001": "grouping_members"
       }
     },
     "CWE-284": {
@@ -2339,8 +2953,21 @@
         "V2.7.6",
         "V6.2.1"
       ],
+      "pci_dss": [
+        "4.2.1",
+        "6.2.4",
+        "8.3.1",
+        "8.3.2"
+      ],
+      "iso27001": [
+        "A.5.17",
+        "A.8.5",
+        "A.8.24"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "grouping_members",
+        "iso27001": "grouping_members"
       }
     },
     "CWE-311": {
@@ -2413,8 +3040,19 @@
         "V2.9.1",
         "V6.4.2"
       ],
+      "pci_dss": [
+        "6.2.4",
+        "8.3.1"
+      ],
+      "iso27001": [
+        "A.5.17",
+        "A.8.5",
+        "A.8.24"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "grouping_members",
+        "iso27001": "grouping_members"
       }
     },
     "CWE-326": {
@@ -2596,12 +3234,13 @@
         "8.3.1"
       ],
       "iso27001": [
-        "A.8.5"
+        "A.8.5",
+        "A.8.20"
       ],
       "provenance": {
         "asvs": "direct",
         "pci_dss": "direct",
-        "iso27001": "direct"
+        "iso27001": "curated+opencre"
       }
     },
     "CWE-352": {
@@ -2701,6 +3340,14 @@
         "asvs": "direct"
       }
     },
+    "CWE-388": {
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "provenance": {
+        "pci_dss": "direct"
+      }
+    },
     "CWE-390": {
       "asvs": [
         "V11.1.8"
@@ -2713,16 +3360,32 @@
       "asvs": [
         "V12.1.1"
       ],
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "iso27001": [
+        "A.8.28"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "direct",
+        "iso27001": "direct"
       }
     },
     "CWE-409": {
       "asvs": [
         "V12.1.2"
       ],
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "iso27001": [
+        "A.8.28"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "direct",
+        "iso27001": "direct"
       }
     },
     "CWE-419": {
@@ -2808,12 +3471,36 @@
         "asvs": "inherited:CWE-436"
       }
     },
+    "CWE-472": {
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "iso27001": [
+        "A.8.28"
+      ],
+      "provenance": {
+        "pci_dss": "direct",
+        "iso27001": "direct"
+      }
+    },
     "CWE-477": {
       "asvs": [
         "V1.14.6"
       ],
       "provenance": {
         "asvs": "direct"
+      }
+    },
+    "CWE-489": {
+      "pci_dss": [
+        "2.2.6"
+      ],
+      "iso27001": [
+        "A.8.9"
+      ],
+      "provenance": {
+        "pci_dss": "direct",
+        "iso27001": "direct"
       }
     },
     "CWE-494": {
@@ -3193,16 +3880,15 @@
         "V4.1.1"
       ],
       "pci_dss": [
-        "2.2.6"
+        "6.2.4"
       ],
       "iso27001": [
-        "A.8.9",
-        "A.8.26"
+        "A.8.28"
       ],
       "provenance": {
         "asvs": "inherited:CWE-602",
-        "pci_dss": "inherited:CWE-693",
-        "iso27001": "inherited:CWE-693"
+        "pci_dss": "direct",
+        "iso27001": "direct"
       }
     },
     "CWE-598": {
@@ -3358,8 +4044,12 @@
         "V1.1.6",
         "V1.1.7"
       ],
+      "iso27001": [
+        "A.8.28"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "iso27001": "opencre"
       }
     },
     "CWE-639": {
@@ -3417,6 +4107,18 @@
         "iso27001": "direct"
       }
     },
+    "CWE-642": {
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "iso27001": [
+        "A.8.28"
+      ],
+      "provenance": {
+        "pci_dss": "direct",
+        "iso27001": "direct"
+      }
+    },
     "CWE-643": {
       "asvs": [
         "V5.3.10"
@@ -3469,6 +4171,14 @@
       "provenance": {
         "pci_dss": "direct",
         "iso27001": "direct"
+      }
+    },
+    "CWE-707": {
+      "asvs": [
+        "V1.5.1"
+      ],
+      "provenance": {
+        "asvs": "opencre"
       }
     },
     "CWE-732": {
@@ -3536,16 +4246,32 @@
         "V12.1.3",
         "V13.4.1"
       ],
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "iso27001": [
+        "A.8.28"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "direct",
+        "iso27001": "direct"
       }
     },
     "CWE-776": {
       "asvs": [
         "V12.1.1"
       ],
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "iso27001": [
+        "A.8.28"
+      ],
       "provenance": {
-        "asvs": "inherited:CWE-400"
+        "asvs": "inherited:CWE-400",
+        "pci_dss": "direct",
+        "iso27001": "direct"
       }
     },
     "CWE-778": {
@@ -3668,6 +4394,9 @@
       }
     },
     "CWE-917": {
+      "asvs": [
+        "V1.5.1"
+      ],
       "pci_dss": [
         "6.2.4"
       ],
@@ -3675,6 +4404,7 @@
         "A.8.28"
       ],
       "provenance": {
+        "asvs": "inherited:CWE-707",
         "pci_dss": "direct",
         "iso27001": "direct"
       }
@@ -3723,6 +4453,28 @@
         "iso27001": "direct"
       }
     },
+    "CWE-933": {
+      "asvs": [
+        "V2.5.4",
+        "V3.4.4",
+        "V3.4.5",
+        "V4.3.2",
+        "V10.3.1",
+        "V14.1.3"
+      ],
+      "pci_dss": [
+        "2.2.6"
+      ],
+      "iso27001": [
+        "A.8.9",
+        "A.8.12"
+      ],
+      "provenance": {
+        "asvs": "grouping_members",
+        "pci_dss": "grouping_members",
+        "iso27001": "grouping_members"
+      }
+    },
     "CWE-937": {
       "pci_dss": [
         "6.3.3"
@@ -3757,6 +4509,9 @@
       }
     },
     "CWE-943": {
+      "asvs": [
+        "V1.5.1"
+      ],
       "pci_dss": [
         "6.2.4"
       ],
@@ -3764,6 +4519,7 @@
         "A.8.28"
       ],
       "provenance": {
+        "asvs": "inherited:CWE-707",
         "pci_dss": "direct",
         "iso27001": "direct"
       }
@@ -3772,8 +4528,21 @@
       "asvs": [
         "V14.2.2"
       ],
+      "pci_dss": [
+        "2.2.6",
+        "6.2.4",
+        "7.2.1"
+      ],
+      "iso27001": [
+        "A.5.15",
+        "A.8.3",
+        "A.8.9",
+        "A.8.12"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "grouping_members",
+        "iso27001": "grouping_members"
       }
     },
     "CWE-1004": {
@@ -3800,8 +4569,20 @@
       "asvs": [
         "V1.7.1"
       ],
+      "pci_dss": [
+        "2.2.6",
+        "6.2.4",
+        "10.2.1"
+      ],
+      "iso27001": [
+        "A.8.12",
+        "A.8.15",
+        "A.8.28"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "grouping_members",
+        "iso27001": "grouping_members"
       }
     },
     "CWE-1021": {
@@ -3853,8 +4634,28 @@
       "asvs": [
         "V1.5.1"
       ],
+      "pci_dss": [
+        "2.2.6",
+        "3.5.1",
+        "4.2.1",
+        "6.2.4",
+        "7.2.1",
+        "8.3.1",
+        "8.3.2"
+      ],
+      "iso27001": [
+        "A.5.14",
+        "A.5.15",
+        "A.8.3",
+        "A.8.5",
+        "A.8.12",
+        "A.8.20",
+        "A.8.24"
+      ],
       "provenance": {
-        "asvs": "direct"
+        "asvs": "direct",
+        "pci_dss": "grouping_members",
+        "iso27001": "grouping_members"
       }
     },
     "CWE-1035": {
@@ -3977,8 +4778,16 @@
       "asvs": [
         "V5.1.2"
       ],
+      "pci_dss": [
+        "6.2.4"
+      ],
+      "iso27001": [
+        "A.8.28"
+      ],
       "provenance": {
-        "asvs": "inherited:CWE-915"
+        "asvs": "inherited:CWE-915",
+        "pci_dss": "direct",
+        "iso27001": "direct"
       }
     },
     "CWE-1336": {

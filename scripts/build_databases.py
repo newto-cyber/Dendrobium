@@ -60,8 +60,12 @@ ASVS_REPO, ASVS_REF = "OWASP/ASVS", "master"
 ASVS_PATH = "4.0/docs_en/OWASP Application Security Verification Standard 4.0.3-en.flat.json"
 ZAP_REPO, ZAP_REF, ZAP_ALERT_DIR = "zaproxy/zaproxy-website", "main", "site/content/docs/alerts/"
 CWE_ZIP_URL = "https://cwe.mitre.org/data/xml/cwec_latest.xml.zip"
+OPENCRE_API_BASE = "https://www.opencre.org/rest/v1/all_cres"
 
 CWE_RESEARCH_VIEW = "1000"
+CWE_SIMPLIFIED_VIEW = "1003"
+CWE_VIEW_OWASP_TOP10_2021 = "1344"
+CWE_VIEW_TOP25_2025 = "1435"
 WSTG_ID_RE = re.compile(r"^WSTG-[A-Z]{4}-\d{2}$")
 VALID_SEVERITIES = ("info", "low", "medium", "high", "critical")
 
@@ -234,6 +238,24 @@ class SourceFetcher:
 
         return self.get("zap_alerts.json", produce)
 
+    def opencre_all_cres(self) -> bytes:
+        def fetch_page(page: int) -> dict[str, Any]:
+            return json.loads(self._http_get(f"{OPENCRE_API_BASE}?page={page}&limit=20"))
+
+        def produce() -> tuple[bytes, dict[str, Any]]:
+            first = fetch_page(1)
+            total_pages = int(first.get("total_pages", 1))
+            cres = list(first.get("data", []))
+            if total_pages > 1:
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    for page_payload in pool.map(fetch_page, range(2, total_pages + 1)):
+                        cres.extend(page_payload.get("data", []))
+            payload = json.dumps({"pages": total_pages, "cres": cres}, indent=1).encode("utf-8")
+            meta = {"url": OPENCRE_API_BASE, "pages": total_pages, "cres": len(cres)}
+            return payload, meta
+
+        return self.get("opencre_all_cres.json", produce)
+
 
 # --------------------------------------------------------------------------- #
 # Parsers
@@ -344,9 +366,16 @@ class CweEntry:
     status: str
     abstraction: str | None
     parents: list[str] = field(default_factory=list)
+    members: list[str] = field(default_factory=list)
+    mapping_usage: str = ""
 
 
-def parse_cwe(zip_bytes: bytes) -> tuple[dict[str, CweEntry], dict[str, str]]:
+_OWASP_CODE_RE = re.compile(r"\b(A\d{2})\b")
+
+
+def parse_cwe(
+    zip_bytes: bytes,
+) -> tuple[dict[str, CweEntry], dict[str, str], dict[str, Any]]:
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
         xml_names = [n for n in zf.namelist() if n.endswith(".xml")]
         if len(xml_names) != 1:
@@ -364,17 +393,27 @@ def parse_cwe(zip_bytes: bytes) -> tuple[dict[str, CweEntry], dict[str, str]]:
     entries: dict[str, CweEntry] = {}
     for weakness in root.iterfind(f".//{prefix}Weaknesses/{prefix}Weakness", ns):
         cid = f"CWE-{weakness.attrib['ID']}"
-        primary: list[str] = []
-        secondary: list[str] = []
+        view1000_primary: list[str] = []
+        view1000_secondary: list[str] = []
+        view1003_parents: list[str] = []
         for rel in weakness.iterfind(f"{prefix}Related_Weaknesses/{prefix}Related_Weakness", ns):
-            if (
-                rel.attrib.get("Nature") != "ChildOf"
-                or rel.attrib.get("View_ID") != CWE_RESEARCH_VIEW
-            ):
+            if rel.attrib.get("Nature") != "ChildOf":
                 continue
             target = f"CWE-{rel.attrib['CWE_ID']}"
-            (primary if rel.attrib.get("Ordinal") == "Primary" else secondary).append(target)
-        parents = list(dict.fromkeys(primary + secondary))
+            view_id = rel.attrib.get("View_ID")
+            if view_id == CWE_RESEARCH_VIEW:
+                (
+                    view1000_primary
+                    if rel.attrib.get("Ordinal") == "Primary"
+                    else view1000_secondary
+                ).append(target)
+            elif view_id == CWE_SIMPLIFIED_VIEW:
+                view1003_parents.append(target)
+        parents = list(dict.fromkeys(view1000_primary + view1000_secondary)) or list(
+            dict.fromkeys(view1003_parents)
+        )
+        usage_el = weakness.find(f"{prefix}Mapping_Notes/{prefix}Usage", ns)
+        usage = usage_el.text.strip() if usage_el is not None and usage_el.text else ""
         entries[cid] = CweEntry(
             cwe_id=cid,
             name=weakness.attrib.get("Name", ""),
@@ -382,6 +421,7 @@ def parse_cwe(zip_bytes: bytes) -> tuple[dict[str, CweEntry], dict[str, str]]:
             status=weakness.attrib.get("Status", ""),
             abstraction=weakness.attrib.get("Abstraction"),
             parents=parents,
+            mapping_usage=usage,
         )
     for cat_xpath in (
         f".//{prefix}Categories/{prefix}Category",
@@ -389,16 +429,147 @@ def parse_cwe(zip_bytes: bytes) -> tuple[dict[str, CweEntry], dict[str, str]]:
     ):
         for category in root.iterfind(cat_xpath, ns):
             cid = f"CWE-{category.attrib['ID']}"
+            members = list(
+                dict.fromkeys(
+                    f"CWE-{rel.attrib['CWE_ID']}"
+                    for rel in category.iterfind(f"{prefix}Relationships/{prefix}Has_Member", ns)
+                    if rel.attrib.get("CWE_ID")
+                )
+            )
+            usage_el = category.find(f"{prefix}Mapping_Notes/{prefix}Usage", ns)
+            usage = usage_el.text.strip() if usage_el is not None and usage_el.text else ""
             entries[cid] = CweEntry(
                 cwe_id=cid,
                 name=category.attrib.get("Name", ""),
                 kind="category",
                 status=category.attrib.get("Status", ""),
                 abstraction=None,
+                members=members,
+                mapping_usage=usage,
             )
+
+    view_members: dict[str, list[str]] = {}
+    for view in root.iterfind(f".//{prefix}Views/{prefix}View", ns):
+        vid = view.attrib.get("ID", "")
+        if vid in {CWE_VIEW_OWASP_TOP10_2021, CWE_VIEW_TOP25_2025}:
+            view_members[vid] = list(
+                dict.fromkeys(
+                    f"CWE-{rel.attrib['CWE_ID']}"
+                    for rel in view.iterfind(f"{prefix}Members/{prefix}Has_Member", ns)
+                    if rel.attrib.get("CWE_ID")
+                )
+            )
+
+    owasp_top10_map: dict[str, set[str]] = {}
+    for cat_id in view_members.get(CWE_VIEW_OWASP_TOP10_2021, []):
+        cat_entry = entries.get(cat_id)
+        if cat_entry is None:
+            continue
+        match = _OWASP_CODE_RE.search(cat_entry.name)
+        if not match:
+            continue
+        label = f"{match.group(1)}:2021"
+        for member_id in cat_entry.members:
+            if member_id in entries:
+                owasp_top10_map.setdefault(member_id, set()).add(label)
+
+    cwe_top25 = sorted(
+        {cid for cid in view_members.get(CWE_VIEW_TOP25_2025, []) if cid in entries},
+        key=cwe_sort_key,
+    )
+    views_meta = {
+        "owasp_top10_2021": {cid: sorted(labels) for cid, labels in owasp_top10_map.items()},
+        "cwe_top25_2025": cwe_top25,
+    }
     if len(entries) < 500:
         raise BuildError(f"CWE catalog unexpectedly small ({len(entries)} entries)")
-    return entries, meta
+    return entries, meta, views_meta
+
+
+@dataclass
+class OpenCreCrosswalk:
+    cre_count: int
+    cwe_to_cres: dict[str, set[str]]
+    cwe_to_asvs: dict[str, set[str]]
+    cwe_to_iso27001: dict[str, set[str]]
+    wstg_to_asvs: dict[str, set[str]]
+    wstg_to_iso27001: dict[str, set[str]]
+
+
+def _normalize_iso_section(raw_section_id: str) -> str:
+    clean = raw_section_id.strip()
+    if not clean:
+        return ""
+    return clean if clean.startswith("A.") else f"A.{clean}"
+
+
+def parse_opencre(
+    raw: bytes,
+    *,
+    asvs_ids: set[str],
+    valid_wstg: dict[str, str],
+    valid_iso: set[str],
+) -> OpenCreCrosswalk:
+    payload = json.loads(raw)
+    cres = payload.get("cres", [])
+    cwe_to_cres: dict[str, set[str]] = {}
+    cwe_to_asvs: dict[str, set[str]] = {}
+    cwe_to_iso27001: dict[str, set[str]] = {}
+    wstg_to_asvs: dict[str, set[str]] = {}
+    wstg_to_iso27001: dict[str, set[str]] = {}
+
+    for cre in cres:
+        cre_id = str(cre.get("id") or "").strip()
+        cwes: set[str] = set()
+        wstgs: set[str] = set()
+        asvs: set[str] = set()
+        isos: set[str] = set()
+
+        for lk in cre.get("links", []):
+            if lk.get("ltype") != "Linked To":
+                continue
+            doc = lk.get("document", {})
+            if doc.get("doctype") != "Standard":
+                continue
+            name = str(doc.get("name") or "")
+            sid = str(doc.get("sectionID") or "").strip()
+            sec = str(doc.get("section") or "").strip()
+            if name == "CWE":
+                cid = cwe_key(sid)
+                if cid is not None:
+                    cwes.add(cid)
+            elif name == "OWASP Web Security Testing Guide (WSTG)":
+                if sec in valid_wstg:
+                    wstgs.add(sec)
+            elif name == "ASVS":
+                if sid in asvs_ids:
+                    asvs.add(sid)
+            elif name == "ISO 27001":
+                iso_id = _normalize_iso_section(sid)
+                if iso_id in valid_iso:
+                    isos.add(iso_id)
+
+        for cid in cwes:
+            if cre_id:
+                cwe_to_cres.setdefault(cid, set()).add(cre_id)
+            if asvs:
+                cwe_to_asvs.setdefault(cid, set()).update(asvs)
+            if isos:
+                cwe_to_iso27001.setdefault(cid, set()).update(isos)
+        for wid in wstgs:
+            if asvs:
+                wstg_to_asvs.setdefault(wid, set()).update(asvs)
+            if isos:
+                wstg_to_iso27001.setdefault(wid, set()).update(isos)
+
+    return OpenCreCrosswalk(
+        cre_count=len(cres),
+        cwe_to_cres=cwe_to_cres,
+        cwe_to_asvs=cwe_to_asvs,
+        cwe_to_iso27001=cwe_to_iso27001,
+        wstg_to_asvs=wstg_to_asvs,
+        wstg_to_iso27001=wstg_to_iso27001,
+    )
 
 
 @dataclass
@@ -463,19 +634,34 @@ def parse_zap(raw: bytes, risk_map: dict[str, str]) -> tuple[list[ZapRule], str,
 
 
 class CweGraph:
-    def __init__(self, entries: dict[str, CweEntry]) -> None:
+    def __init__(
+        self,
+        entries: dict[str, CweEntry],
+        aliases: dict[str, str] | None = None,
+    ) -> None:
         self.entries = entries
+        self.aliases = dict(aliases or {})
         self._ancestor_cache: dict[str, set[str]] = {}
 
     def __contains__(self, cwe_id: str) -> bool:
         return cwe_id in self.entries
 
+    def canonical(self, cwe_id: str) -> str:
+        return self.aliases.get(cwe_id, cwe_id)
+
+    def members_of(self, cwe_id: str) -> list[str]:
+        entry = self.entries.get(cwe_id)
+        return list(entry.members) if entry is not None else []
+
     def ancestors(self, cwe_id: str) -> set[str]:
-        """All ancestors via ChildOf (any ordinal), excluding the node itself."""
+        """All ancestors via ChildOf (including alias target), excluding cwe_id."""
         if cwe_id in self._ancestor_cache:
             return self._ancestor_cache[cwe_id]
         seen: set[str] = set()
-        stack = list(self.entries[cwe_id].parents) if cwe_id in self.entries else []
+        start = self.canonical(cwe_id)
+        stack = list(self.entries[start].parents) if start in self.entries else []
+        if start != cwe_id:
+            seen.add(start)
         while stack:
             node = stack.pop()
             if node in seen:
@@ -488,10 +674,11 @@ class CweGraph:
 
     def ancestors_by_depth(self, cwe_id: str, max_depth: int) -> list[tuple[int, str]]:
         """Breadth-first ancestors (primary parent first) up to max_depth."""
+        start = self.canonical(cwe_id)
         out: list[tuple[int, str]] = []
-        seen = {cwe_id}
+        seen = {cwe_id, start}
         queue: deque[tuple[int, str]] = deque(
-            (1, p) for p in self.entries.get(cwe_id, CweEntry("", "", "", "", None)).parents
+            (1, p) for p in self.entries.get(start, CweEntry("", "", "", "", None)).parents
         )
         while queue:
             depth, node = queue.popleft()
@@ -505,7 +692,8 @@ class CweGraph:
 
     def is_self_or_descendant(self, cwe_id: str, roots: Iterable[str]) -> bool:
         roots = set(roots)
-        return cwe_id in roots or bool(self.ancestors(cwe_id) & roots)
+        canon = self.canonical(cwe_id)
+        return cwe_id in roots or canon in roots or bool(self.ancestors(cwe_id) & roots)
 
 
 # --------------------------------------------------------------------------- #
@@ -595,6 +783,8 @@ def build_technical_db(
     wstg: dict[str, str],
     graph: CweGraph,
     zap_rules: list[ZapRule],
+    opencre: OpenCreCrosswalk,
+    views_meta: dict[str, Any],
     sources: dict[str, Any],
     report: BuildReport,
 ) -> dict[str, Any]:
@@ -626,12 +816,17 @@ def build_technical_db(
     for cid in unknown_zap_cwes:
         report.warnings.append(f"ZAP references {cid}, which is absent from MITRE CWE")
 
-    # Scope cwe_catalog to web/scanner/ASVS/compliance-reachable CWEs + full ancestor chains.
-    seed_cwes: set[str] = set()
+    # Include all MITRE weaknesses plus any referenced/aliased Groupings.
+    seed_cwes: set[str] = {cid for cid, entry in graph.entries.items() if entry.kind == "weakness"}
     seed_cwes.update(chk["cwe_id"] for chk in [*native, *active, *nmap])
     seed_cwes.update(r.cwe_id for r in zap_rules if r.cwe_id in graph)
     seed_cwes.update(cid for req in asvs for cid in req.cwe_ids if cid in graph)
     seed_cwes.update(c for c in promo["cwe_roots"] if c in graph)
+    for alias_src, alias_dst in graph.aliases.items():
+        if alias_src in graph:
+            seed_cwes.add(alias_src)
+        if alias_dst in graph:
+            seed_cwes.add(alias_dst)
     for fw in compliance["frameworks"].values():
         for rule in fw["rules"]:
             seed_cwes.update(
@@ -641,6 +836,10 @@ def build_technical_db(
     for cid in seed_cwes:
         included_cwes.update(a for a in graph.ancestors(cid) if a in graph)
 
+    owasp_view_map: dict[str, list[str]] = views_meta.get("owasp_top10_2021", {})
+    top25_list: list[str] = list(views_meta.get("cwe_top25_2025", []))
+    top25_set = set(top25_list)
+
     cwe_catalog: dict[str, Any] = {}
     for cid in sorted(included_cwes, key=cwe_sort_key):
         entry = graph.entries[cid]
@@ -649,9 +848,22 @@ def build_technical_db(
             item["abstraction"] = entry.abstraction
         if entry.parents:
             item["parents"] = entry.parents
+        if entry.members:
+            item["members"] = [m for m in entry.members if m in included_cwes]
+        if entry.mapping_usage:
+            item["mapping_usage"] = entry.mapping_usage
+        canon = graph.aliases.get(cid)
+        if canon:
+            item["canonical_cwe"] = canon
         votes = wstg_votes.get(cid)
         if votes:
             item["wstg_ids"] = [w for w, _ in sorted(votes.items(), key=lambda kv: (-kv[1], kv[0]))]
+        if cid in owasp_view_map:
+            item["owasp_top10_2021"] = owasp_view_map[cid]
+        if cid in top25_set:
+            item["cwe_top25"] = True
+        if cid in opencre.cwe_to_cres:
+            item["cre_ids"] = sorted(opencre.cwe_to_cres[cid])
         if entry.kind == "weakness" and critical_eligible(cid):
             item["critical_eligible"] = True
         cwe_catalog[cid] = item
@@ -695,6 +907,11 @@ def build_technical_db(
         "generated_by": "scripts/build_databases.py",
         "sources": sources,
         "wstg": {"version": "4.2", "tests": dict(sorted(wstg.items()))},
+        "mitre_views": {
+            "owasp_top10_2021_view": CWE_VIEW_OWASP_TOP10_2021,
+            "cwe_top25_view": CWE_VIEW_TOP25_2025,
+            "cwe_top25_2025": top25_list,
+        },
         "severity_model": {
             "levels": severity_rules["levels"],
             "zap_risk_map": risk_map,
@@ -721,12 +938,19 @@ def build_mappings(
     asvs: list[AsvsRequirement],
     graph: CweGraph,
     zap_rules: list[ZapRule],
+    opencre: OpenCreCrosswalk,
     sources: dict[str, Any],
     report: BuildReport,
 ) -> dict[str, Any]:
     all_curated = [*native, *active, *nmap]
     max_depth = int(compliance["scoring"]["inheritance_max_depth"])
     frameworks_cfg = compliance["frameworks"]
+
+    for alias_src, alias_dst in compliance.get("cwe_aliases", {}).items():
+        if alias_src not in graph:
+            report.errors.append(f"cwe_aliases source {alias_src} not in MITRE CWE")
+        if alias_dst not in graph:
+            report.errors.append(f"cwe_aliases target {alias_dst} not in MITRE CWE")
 
     # Validate curated rules.
     for fw_key, fw in frameworks_cfg.items():
@@ -783,24 +1007,66 @@ def build_mappings(
                     out.add(rule["control"])
         return out
 
-    def direct(fw_key: str, cid: str) -> set[str]:
+    def direct_with_prov(fw_key: str, cid: str) -> tuple[set[str], str]:
         if fw_key == "asvs":
-            return set(asvs_direct.get(cid, set()))
-        return curated_direct(fw_key, cid)
+            official = set(asvs_direct.get(cid, set()))
+            if official:
+                return official, "direct"
+            cre_ctrls = set(opencre.cwe_to_asvs.get(cid, set()))
+            return cre_ctrls, ("opencre" if cre_ctrls else "")
+        if fw_key == "iso27001":
+            curated = curated_direct("iso27001", cid)
+            cre_iso = set(opencre.cwe_to_iso27001.get(cid, set()))
+            combined = curated | cre_iso
+            if curated and cre_iso:
+                prov = "curated+opencre"
+            elif cre_iso:
+                prov = "opencre"
+            elif curated:
+                prov = "direct"
+            else:
+                prov = ""
+            return combined, prov
+        curated = curated_direct(fw_key, cid)
+        return curated, ("direct" if curated else "")
 
     def resolve(fw_key: str, cid: str) -> tuple[list[str], str | None]:
-        found = direct(fw_key, cid)
+        found, prov = direct_with_prov(fw_key, cid)
         if found:
-            return sorted(found, key=control_sort_key), "direct"
+            return sorted(found, key=control_sort_key), prov
+        canon = graph.canonical(cid)
+        if canon != cid:
+            found_canon, _ = direct_with_prov(fw_key, canon)
+            if found_canon:
+                return sorted(found_canon, key=control_sort_key), f"alias:{canon}"
         for _depth, ancestor in graph.ancestors_by_depth(cid, max_depth):
-            found = direct(fw_key, ancestor)
-            if found:
-                return sorted(found, key=control_sort_key), f"inherited:{ancestor}"
+            found_anc, _ = direct_with_prov(fw_key, ancestor)
+            if found_anc:
+                return sorted(found_anc, key=control_sort_key), f"inherited:{ancestor}"
+        members = graph.members_of(cid)
+        if members:
+            member_hits: set[str] = set()
+            for member in members:
+                m_direct, _ = direct_with_prov(fw_key, member)
+                member_hits.update(m_direct)
+            if not member_hits:
+                for member in members:
+                    for _d, ancestor in graph.ancestors_by_depth(member, max_depth):
+                        m_anc, _ = direct_with_prov(fw_key, ancestor)
+                        if m_anc:
+                            member_hits.update(m_anc)
+                            break
+            if member_hits:
+                return sorted(member_hits, key=control_sort_key), "grouping_members"
         return [], None
 
     universe: set[str] = set(asvs_direct)
+    universe.update(opencre.cwe_to_asvs)
+    universe.update(opencre.cwe_to_iso27001)
     universe.update(chk["cwe_id"] for chk in all_curated)
     universe.update(r.cwe_id for r in zap_rules)
+    universe.update(graph.aliases.keys())
+    universe.update(graph.aliases.values())
     for fw in frameworks_cfg.values():
         for rule in fw["rules"]:
             universe.update(rule.get("cwe_ids", []))
@@ -829,15 +1095,41 @@ def build_mappings(
                 f"Curated check CWE {cid} has no compliance mapping in any framework"
             )
 
-    # Every curated check (native + active) must map to all three frameworks.
+    # Dual-key WSTG mappings from OWASP OpenCRE.
+    wstg_mappings: dict[str, Any] = {}
+    all_wstg_keys = sorted(set(opencre.wstg_to_asvs) | set(opencre.wstg_to_iso27001))
+    for wid in all_wstg_keys:
+        w_entry: dict[str, Any] = {}
+        w_prov: dict[str, str] = {}
+        w_asvs = sorted(opencre.wstg_to_asvs.get(wid, set()), key=control_sort_key)
+        if w_asvs:
+            w_entry["asvs"] = w_asvs
+            w_prov["asvs"] = "opencre"
+            referenced_asvs.update(w_asvs)
+        w_iso = sorted(opencre.wstg_to_iso27001.get(wid, set()), key=control_sort_key)
+        if w_iso:
+            w_entry["iso27001"] = w_iso
+            w_prov["iso27001"] = "opencre"
+        if w_entry:
+            w_entry["provenance"] = w_prov
+            wstg_mappings[wid] = w_entry
+
+    # Every curated check must map to all three frameworks (CWE, WSTG, or extra_controls).
     for chk in all_curated:
         mapped = cwe_mappings.get(chk["cwe_id"], {})
+        w_mapped = wstg_mappings.get(chk["wstg_id"], {})
         for fw_key in fw_keys:
-            if fw_key not in mapped and not chk.get("extra_controls", {}).get(fw_key):
+            if (
+                fw_key not in mapped
+                and fw_key not in w_mapped
+                and not chk.get("extra_controls", {}).get(fw_key)
+            ):
                 report.errors.append(f"{chk['check_id']} ({chk['cwe_id']}) has no {fw_key} mapping")
 
     zap_cwes = {r.cwe_id for r in zap_rules}
     report.stats["mapped_cwes"] = len(cwe_mappings)
+    report.stats["wstg_mappings"] = len(wstg_mappings)
+    report.stats["opencre_cres"] = opencre.cre_count
     report.stats["coverage"] = dict(coverage)
     report.stats["zap_cwe_coverage"] = {
         fw: f"{sum(1 for c in zap_cwes if fw in cwe_mappings.get(c, {}))}/{len(zap_cwes)}"
@@ -885,6 +1177,7 @@ def build_mappings(
             },
         },
         "check_overrides": check_overrides,
+        "wstg_mappings": wstg_mappings,
         "cwe_mappings": cwe_mappings,
     }
 
@@ -904,11 +1197,17 @@ def build(fetcher: SourceFetcher) -> tuple[dict[str, Any], dict[str, Any], Build
 
     wstg = parse_wstg(fetcher.wstg_checklist())
     asvs = parse_asvs(fetcher.asvs_flat())
-    entries, cwe_meta = parse_cwe(fetcher.cwe_zip())
+    entries, cwe_meta, views_meta = parse_cwe(fetcher.cwe_zip())
     zap_rules, zap_commit, zap_skipped = parse_zap(
         fetcher.zap_alerts(), severity_rules["zap_risk_map"]
     )
-    graph = CweGraph(entries)
+    opencre = parse_opencre(
+        fetcher.opencre_all_cres(),
+        asvs_ids={r.req_id for r in asvs},
+        valid_wstg=wstg,
+        valid_iso=set(compliance["frameworks"]["iso27001"]["controls"]),
+    )
+    graph = CweGraph(entries, aliases=compliance.get("cwe_aliases"))
     report.stats["zap_alerts_without_cwe"] = len(zap_skipped)
 
     lock = fetcher.lock
@@ -923,6 +1222,10 @@ def build(fetcher: SourceFetcher) -> tuple[dict[str, Any], dict[str, Any], Build
         },
         "mitre_cwe": {"version": cwe_meta["version"], "date": cwe_meta["date"]},
         "owasp_zap_alerts": {"commit": zap_commit},
+        "opencre": {
+            "cres": opencre.cre_count,
+            "wstg_mapped": len(set(opencre.wstg_to_asvs) | set(opencre.wstg_to_iso27001)),
+        },
         "curation": {
             name: sha256((CURATION_DIR / name).read_bytes())[:16]
             for name in (
@@ -946,11 +1249,22 @@ def build(fetcher: SourceFetcher) -> tuple[dict[str, Any], dict[str, Any], Build
         wstg,
         graph,
         zap_rules,
+        opencre,
+        views_meta,
         sources,
         report,
     )
     mappings = build_mappings(
-        native, active, nmap, compliance, asvs, graph, zap_rules, sources, report
+        native,
+        active,
+        nmap,
+        compliance,
+        asvs,
+        graph,
+        zap_rules,
+        opencre,
+        sources,
+        report,
     )
     return tech_db, mappings, report
 
