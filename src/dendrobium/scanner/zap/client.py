@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from dendrobium.config.environment import install_command_for, load_or_detect_environment
 from dendrobium.config.settings import ZapSettings, load_settings
 from dendrobium.scanner.zap.daemon import (
     ManagedZapDaemon,
@@ -104,6 +105,7 @@ class ZapClient:
         self._clock = clock_fn
         self._daemon_factory = daemon_factory
         self._binary_resolver = binary_resolver
+        self.last_enabled_active_scanners: tuple[str, ...] = ()
 
     def _request_json_at(
         self,
@@ -238,6 +240,23 @@ class ZapClient:
                 return
             self._sleep(self.config.poll_interval)
 
+    def get_enabled_active_scanners(self) -> tuple[str, ...]:
+        """Return enabled ZAP active scanner plugin IDs, or empty tuple if unavailable."""
+        try:
+            res = self._request_json("/JSON/ascan/view/scanners/")
+            scanners = res.get("scanners", [])
+            if not isinstance(scanners, list):
+                return ()
+            return tuple(
+                str(s["id"])
+                for s in scanners
+                if isinstance(s, dict)
+                and s.get("id") is not None
+                and str(s.get("enabled", "")).lower() == "true"
+            )
+        except (ZapScannerError, KeyError, TypeError, ValueError):
+            return ()
+
     def run_active_scan(
         self,
         target_url: str,
@@ -310,6 +329,7 @@ class ZapClient:
         self.access_url(target_url)
         self.run_spider(target_url, on_progress=on_progress)
         self.wait_for_passive_scan(on_progress=on_progress)
+        self.last_enabled_active_scanners = self.get_enabled_active_scanners()
         self.run_active_scan(target_url, on_progress=on_progress)
         self.wait_for_passive_scan(on_progress=on_progress)
         alerts = self.get_alerts(target_url)
@@ -331,10 +351,12 @@ class ZapClient:
         resolver = self._binary_resolver if self._binary_resolver is not None else find_zap_binary
         binary = resolver(self.config.binary_path)
         if not binary:
+            profile, _ = load_or_detect_environment()
+            install_cmd = install_command_for("zap", profile)
             raise ZapScannerError(
-                "OWASP ZAP executable (zap.bat / zap.sh) not found. Install OWASP ZAP "
-                "(https://www.zaproxy.org/download/), pass --zap-bin <path>, or connect to "
-                "a running/Docker instance with --zap-url <url>."
+                f"OWASP ZAP executable (zap.bat / zap.sh) not found. Install with: {install_cmd}, "
+                "pass --zap-bin <path>, or connect to a running/Docker instance with "
+                "--zap-url <url>."
             )
 
         factory = self._daemon_factory if self._daemon_factory is not None else ManagedZapDaemon

@@ -171,6 +171,10 @@ class TestZapNormalizerAndClient(unittest.TestCase):
                 return json.dumps({"status": next(spider_polls)}).encode("utf-8")
             if path.endswith("/pscan/view/recordsToScan/"):
                 return json.dumps({"recordsToScan": next(pscan_polls)}).encode("utf-8")
+            if path.endswith("/ascan/view/scanners/"):
+                return json.dumps({"scanners": [{"id": "40018", "enabled": "true"}]}).encode(
+                    "utf-8"
+                )
             if path.endswith("/ascan/action/scan/"):
                 return json.dumps({"scan": "7"}).encode("utf-8")
             if path.endswith("/ascan/view/status/"):
@@ -253,6 +257,8 @@ class TestZapNormalizerAndClient(unittest.TestCase):
                 return json.dumps({"status": "100"}).encode("utf-8")
             if parsed.path.endswith("/pscan/view/recordsToScan/"):
                 return json.dumps({"recordsToScan": "0"}).encode("utf-8")
+            if parsed.path.endswith("/ascan/view/scanners/"):
+                return json.dumps({"scanners": []}).encode("utf-8")
             if parsed.path.endswith("/core/view/alerts/"):
                 return json.dumps({"alerts": []}).encode("utf-8")
             raise AssertionError(f"Unexpected path: {parsed.path}")
@@ -426,6 +432,8 @@ class TestZapNormalizerAndClient(unittest.TestCase):
                 return json.dumps({"status": "100"}).encode("utf-8")
             if parsed.path.endswith("/pscan/view/recordsToScan/"):
                 return json.dumps({"recordsToScan": "0"}).encode("utf-8")
+            if parsed.path.endswith("/ascan/view/scanners/"):
+                return json.dumps({"scanners": []}).encode("utf-8")
             if parsed.path.endswith("/core/view/alerts/"):
                 return json.dumps({"alerts": []}).encode("utf-8")
             raise AssertionError(f"Unexpected request: {url}")
@@ -453,8 +461,44 @@ class TestZapNormalizerAndClient(unittest.TestCase):
         with self.assertRaises(ZapScannerError) as ctx:
             missing_client.scan_target("http://localhost:3000")
         self.assertIn("--zap-bin", str(ctx.exception))
-        self.assertIn("--zap-url", str(ctx.exception))
-        self.assertEqual(daemon_state["entered"], 1)
+
+    def test_unmapped_cwe_passive_dedup_and_active_scanner_scoping(self) -> None:
+        raw_alerts = [
+            # Non-info alert with missing CWE becomes UNMAPPED (never polluted into CWE-200)
+            {
+                "pluginId": "999999",
+                "name": "Custom Plugin Alert Without CWE",
+                "risk": "Low",
+                "confidence": "High",
+                "tags": {"WSTG-v42-CONF-07": "https://owasp.org/wstg"},
+                "url": "https://example.com/",
+            },
+            # Passive ZAP alert 10035 has cweid 319 + WSTG-CONF-07 -> deduped against CONF-HSTS even if CWE alias used
+            {
+                "pluginId": "10035",
+                "alertRef": "10035-1",
+                "name": "Strict-Transport-Security Header Not Set",
+                "risk": "Low",
+                "confidence": "High",
+                "cweid": "319",
+                "url": "https://example.com/",
+            },
+        ]
+        # Only SQLi scanner (40018) enabled -> only ACT-SQLI active pass should be synthesized
+        findings = normalize_zap_alerts(
+            raw_alerts,
+            catalog=self.catalog,
+            executed_zap_plugins=["40018"],
+        )
+        by_check = {f.check_id: f for f in findings if f.check_id}
+
+        self.assertIn("ZAP-999999", by_check)
+        self.assertEqual(by_check["ZAP-999999"].cwe_id, "UNMAPPED")
+        self.assertEqual(by_check["ZAP-999999"].wstg_id, "WSTG-CONF-07")
+
+        self.assertIn("ACT-SQLI", by_check)
+        self.assertEqual(by_check["ACT-SQLI"].status, "pass")
+        self.assertNotIn("ACT-XSS", by_check)
 
 
 if __name__ == "__main__":

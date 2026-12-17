@@ -34,7 +34,7 @@ class TestTechnicalCWECatalog(unittest.TestCase):
         self.assertEqual(len(self.catalog.get_checks_for_mode("baseline")), 15)
         self.assertEqual(len(self.catalog.get_checks_for_mode("full")), 22)
         self.assertGreater(len(self.catalog.zap_rules), 500)
-        self.assertGreater(len(self.catalog.all_cwe_ids), 200)
+        self.assertGreater(len(self.catalog.all_cwe_ids), 900)
 
         baseline_wstg = self.catalog.get_wstg_ids_for_mode("baseline")
         full_wstg = self.catalog.get_wstg_ids_for_mode("full")
@@ -120,14 +120,48 @@ class TestTechnicalCWECatalog(unittest.TestCase):
         if self.catalog.get_cwe("CWE-564") is not None:
             self.assertEqual(self.catalog.resolve_wstg_for_cwe("CWE-564"), "WSTG-INPV-05")
 
+    def test_mitre_views_groupings_aliases_and_unified_graph_api(self) -> None:
+        # Canonical alias for obsolete grouping CWE-264 -> CWE-284
+        self.assertEqual(self.catalog.canonicalize_cwe("264"), "CWE-284")
+        self.assertTrue(self.catalog.is_descendant_of("CWE-264", "CWE-284"))
+
+        # Grouping members for CWE-933 (OWASP 2013 A5) and CWE-388 (Errors)
+        cwe_933 = self.catalog.get_cwe("CWE-933")
+        self.assertIsNotNone(cwe_933)
+        assert cwe_933 is not None
+        self.assertEqual(cwe_933.kind, "category")
+        self.assertIn("CWE-16", cwe_933.members)
+
+        related_388 = self.catalog.iter_related_cwes("CWE-388")
+        self.assertTrue(any(rel == "member" for _cid, rel in related_388))
+
+        # MITRE Views ingested from XML: OWASP Top 10 2021 (View 1344) & CWE Top 25 (View 1435)
+        cwe_89 = self.catalog.get_cwe("CWE-89")
+        self.assertIsNotNone(cwe_89)
+        assert cwe_89 is not None
+        self.assertIn("A03:2021", cwe_89.owasp_top10_2021)
+        self.assertTrue(cwe_89.cwe_top25)
+        self.assertGreaterEqual(len(self.catalog.cwe_top25_2025), 20)
+        self.assertIn("CWE-79", self.catalog.cwe_top25_2025)
+
+        # Unified ancestor/descendant checks
+        self.assertTrue(self.catalog.is_descendant_of("CWE-564", "CWE-89"))
+        self.assertTrue(len(self.catalog.iter_ancestors("CWE-564", max_depth=3)) > 0)
+
     def test_every_curated_check_maps_to_all_three_compliance_frameworks(self) -> None:
         cwe_mappings = self.mappings["cwe_mappings"]
+        wstg_mappings = self.mappings.get("wstg_mappings", {})
         overrides = self.mappings["check_overrides"]
         for chk in self.catalog.all_checks:
             cwe_entry = cwe_mappings.get(chk.cwe_id, {})
+            wstg_entry = wstg_mappings.get(chk.wstg_id, {})
             chk_extra = overrides.get(chk.check_id, {})
             for fw in ("asvs", "pci_dss", "iso27001"):
-                controls = list(cwe_entry.get(fw, [])) + list(chk_extra.get(fw, []))
+                controls = (
+                    list(cwe_entry.get(fw, []))
+                    + list(wstg_entry.get(fw, []))
+                    + list(chk_extra.get(fw, []))
+                )
                 self.assertTrue(
                     len(controls) > 0,
                     f"{chk.check_id} ({chk.cwe_id}) missing controls for {fw}",

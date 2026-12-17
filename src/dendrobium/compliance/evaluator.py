@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import deque
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
@@ -10,7 +9,7 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
-from dendrobium.models.catalog import TechnicalCWECatalog, load_catalog, normalize_cwe_id
+from dendrobium.models.catalog import TechnicalCWECatalog, load_catalog
 from dendrobium.models.scan import Finding, ScanArtifact
 
 FrameworkSelector = Literal["all", "asvs", "pci-dss", "iso27001"]
@@ -140,30 +139,21 @@ def _resolve_cwe_controls(
     catalog: TechnicalCWECatalog,
     max_depth: int,
 ) -> list[str]:
-    norm = normalize_cwe_id(cwe_id)
-    if norm is None:
-        return []
-    direct = cwe_mappings.get(norm, {}).get(fw_key)
-    if direct:
-        return [str(c) for c in direct]
-
-    seen = {norm}
-    queue: deque[tuple[int, str]] = deque([(0, norm)])
-    while queue:
-        depth, current = queue.popleft()
-        if depth >= max_depth:
+    related = catalog.iter_related_cwes(cwe_id, max_depth=max_depth)
+    member_candidates: list[str] = []
+    for candidate_id, relation in related:
+        if relation == "member":
+            member_candidates.append(candidate_id)
             continue
-        entry = catalog.get_cwe(current)
-        if entry is None:
-            continue
-        for parent in entry.parents:
-            if parent in seen:
-                continue
-            seen.add(parent)
-            inherited = cwe_mappings.get(parent, {}).get(fw_key)
-            if inherited:
-                return [str(c) for c in inherited]
-            queue.append((depth + 1, parent))
+        mapped = cwe_mappings.get(candidate_id, {}).get(fw_key)
+        if mapped:
+            return [str(c) for c in mapped]
+    if member_candidates:
+        aggregated: dict[str, None] = {}
+        for member_id in member_candidates:
+            for ctrl in cwe_mappings.get(member_id, {}).get(fw_key, []):
+                aggregated.setdefault(str(ctrl), None)
+        return list(aggregated.keys())
     return []
 
 
@@ -198,6 +188,7 @@ def evaluate_compliance(
     }
     max_depth = int(scoring_cfg.get("inheritance_max_depth", 3))
     cwe_mappings: dict[str, Any] = mappings.get("cwe_mappings", {})
+    wstg_mappings: dict[str, Any] = mappings.get("wstg_mappings", {})
     check_overrides: dict[str, Any] = mappings.get("check_overrides", {})
     frameworks_meta: dict[str, Any] = mappings.get("frameworks", {})
 
@@ -227,6 +218,11 @@ def evaluate_compliance(
                     finding.cwe_id, fw_key, cwe_mappings, active_catalog, max_depth
                 )
             )
+            wstg_ctrls = [str(c) for c in wstg_mappings.get(finding.wstg_id, {}).get(fw_key, [])]
+            if not mapped_ctrls:
+                mapped_ctrls.update(wstg_ctrls)
+            elif len(wstg_ctrls) == 1:
+                mapped_ctrls.update(wstg_ctrls)
             if finding.check_id and finding.check_id in check_overrides:
                 extra = check_overrides[finding.check_id].get(fw_key, [])
                 mapped_ctrls.update(str(c) for c in extra)

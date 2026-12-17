@@ -9,14 +9,14 @@ Dendrobium separates vulnerability testing from regulatory mapping using a three
 1. **Testing Engine (OWASP WSTG + Nmap + OWASP ZAP):**
    - **Baseline Scan (`-b`):** Passive, lightweight checks mapped to `WSTG-INFO`, `WSTG-CONF`, and passive `WSTG-CRYP` (security headers, TLS configuration, cookie flags, exposed server banners), plus auto-detected Nmap NSE checks (`ssl-enum-ciphers`, `ssl-cert`, `ssl-dh-params`, `http-methods`, port 80 exposure).
    - **Full Scan (`-f`):** Active testing via OWASP ZAP integration mapped to `WSTG-INPV`, `WSTG-ATHN`, and `WSTG-SESS`, combined with baseline checks.
-2. **Normalized Findings (CWE):**
-   - Every finding from native checks or ZAP alerts is normalized to a Common Weakness Enumeration (CWE) ID using a unified Finding JSON schema (`wstg_id`, `cwe_id`, `status`, `severity`, `evidence`, `remediation`).
-3. **Compliance Mapper (On-Demand):**
+2. **Normalized Findings (MITRE CWE Core):**
+   - Every finding from native checks, Nmap, or ZAP alerts is normalized to a Common Weakness Enumeration (CWE) ID using the compiled MITRE CWE v5.0 graph (weaknesses, groupings, and OWASP Top 10 / CWE Top 25 views) and a unified Finding JSON schema (`wstg_id`, `cwe_id`, `status`, `severity`, `evidence`, `remediation`).
+3. **Compliance Mapper (On-Demand via CWE + OpenCRE):**
    - Compliance scoring is optional and only executed when requested (`-c` / `--compliance`).
-   - Maps normalized CWE findings through a static lookup table (`mappings.json`) against:
-     - **OWASP ASVS** (Level 1 / Level 2)
-     - **PCI-DSS v4.0** (Requirements 4 and 6)
-     - **ISO/IEC 27001** (Annex A controls)
+   - Resolves findings across normalized CWE hierarchies and OWASP OpenCRE WSTG/CWE crosswalks (`mappings.json`) against:
+     - **OWASP ASVS 4.0.3** (Level 1 / Level 2 / Level 3)
+     - **PCI-DSS v4.0.1** (Requirements 2, 3, 4, 6, 7, 8, and 10)
+     - **ISO/IEC 27001:2022** (Annex A controls)
 
 ## Project Structure
 
@@ -55,6 +55,7 @@ Flags can be combined for single-command workflows or used independently to revi
 | | `--framework <name>` | Scope compliance scoring (`all`, `asvs`, `pci-dss`, `iso27001`). Default: `all`. |
 | | `--latest` | Target the most recent saved scan when running `-c`. |
 | | `--history` | List previously saved scans (`scan_id`, timestamp, target, mode). |
+| | `--check-env` | Detect/refresh host OS & Linux distro profile and check Nmap / OWASP ZAP installation. |
 | | `--zap-url <url>` | Optional external/Docker OWASP ZAP daemon URL for `-f` mode (default: managed headless ZAP). |
 | | `--zap-api-key <key>` | Optional OWASP ZAP API key for external `--zap-url` daemons. |
 | | `--zap-bin <path>` | Override path to the local OWASP ZAP launcher (`zap.bat` / `zap.sh`) for `-f` mode. |
@@ -67,7 +68,7 @@ Flags can be combined for single-command workflows or used independently to revi
 
 ### Configuration (`dendrobium.json`)
 
-All timeouts, redirect caps, HSTS thresholds, Nmap mode/scripts, ZAP daemon options, and storage paths are configurable via `dendrobium.json` (or `--config <path>`) and `DENDROBIUM_*` environment variables (in precedence order: packaged defaults < `dendrobium.json` < `DENDROBIUM_*` env vars < CLI flags). When `nmap.mode` is `"auto"` (default) and Nmap is installed, `-b` and `-f` runs also execute `ssl-enum-ciphers`, `ssl-cert`, `ssl-dh-params`, `http-methods`, and TCP port 80 exposure checks, automatically falling back to native Python checks when Nmap is absent. By default (`zap.base_url: ""`), `-f` mode launches a temporary headless OWASP ZAP `-daemon` (`zap.bat` / `zap.sh`) on `127.0.0.1` with a one-time API key and shuts it down cleanly after scanning.
+All timeouts, redirect caps, HSTS thresholds, Nmap mode/scripts, ZAP daemon options, and storage paths are configurable via `dendrobium.json` (or `--config <path>`) and `DENDROBIUM_*` environment variables (in precedence order: packaged defaults < `dendrobium.json` < `DENDROBIUM_*` env vars < CLI flags). On first run, Dendrobium detects the host OS (and Linux `/etc/os-release` distro/package manager), checks whether Nmap and OWASP ZAP are installed with OS-specific install commands if missing, and saves the profile to a user-local state file (`%LOCALAPPDATA%\Dendrobium\environment.json` on Windows, `$XDG_STATE_HOME/dendrobium/environment.json` or `~/.local/state/dendrobium/environment.json` on Linux, or `DENDROBIUM_STATE_DIR`). Run `dendrobium --check-env` anytime to re-check tool availability. When `nmap.mode` is `"auto"` (default) and Nmap is installed, `-b` and `-f` runs also execute `ssl-enum-ciphers`, `ssl-cert`, `ssl-dh-params`, `http-methods`, and TCP port 80 exposure checks, automatically falling back to native Python checks when Nmap is absent. By default (`zap.base_url: ""`), `-f` mode launches a temporary headless OWASP ZAP `-daemon` (`zap.bat` / `zap.sh`) on `127.0.0.1` with a one-time API key and shuts it down cleanly after scanning.
 
 ### OWASP ZAP Daemon Setup (for `-f` Full Scan)
 
@@ -171,5 +172,5 @@ gh attestation verify .\dendrobium-windows-x64.exe --owner newto-cyber
 - **Network & TLS Inspection:** [Nmap (Network Mapper)](https://nmap.org/) ([GitHub](https://github.com/nmap/nmap)) — used via NSE scripts for deep TLS cipher/certificate/DH auditing, HTTP method checks, and port exposure detection.
 - **Active Scanning Engine:** [OWASP ZAP (Zed Attack Proxy)](https://www.zaproxy.org/) ([GitHub](https://github.com/zaproxy/zaproxy)) — used in Full Scan (`-f`) mode for automated vulnerability discovery and metadata/CWE ingestion.
 - **Testing Methodology:** [OWASP Web Security Testing Guide (WSTG)](https://owasp.org/www-project-web-security-testing-guide/) — provides the structured testing checklist for both passive baseline and active full scans.
-- **Weakness Normalization:** [MITRE CWE](https://cwe.mitre.org/) — normalizes scanner findings into standardized weakness IDs prior to compliance mapping.
-- **Compliance Frameworks:** [OWASP ASVS](https://owasp.org/www-project-application-security-verification-standard/), PCI-DSS v4.0, and ISO/IEC 27001.
+- **Weakness Normalization & Crosswalk:** [MITRE CWE](https://cwe.mitre.org/) and [OWASP OpenCRE](https://www.opencre.org/) — offline-compiled CWE v5.0 weakness/grouping hierarchies, Views, and CRE crosswalks normalize findings and bridge WSTG/CWE checks to compliance controls.
+- **Compliance Frameworks:** [OWASP ASVS](https://owasp.org/www-project-application-security-verification-standard/), PCI-DSS v4.0.1, and ISO/IEC 27001:2022.

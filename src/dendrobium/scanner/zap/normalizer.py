@@ -83,33 +83,13 @@ def _format_instance_evidence(raw_alert: dict[str, Any]) -> str:
     return " | ".join(parts) if parts else "Reported by OWASP ZAP"
 
 
-def _cwe_matches_or_descends_from(
-    cwe_id: str, target_root: str, catalog: TechnicalCWECatalog
-) -> bool:
-    if cwe_id == target_root:
-        return True
-    seen = {cwe_id}
-    stack = [cwe_id]
-    while stack:
-        current = stack.pop()
-        entry = catalog.get_cwe(current)
-        if entry is None:
-            continue
-        for parent in entry.parents:
-            if parent == target_root:
-                return True
-            if parent not in seen:
-                seen.add(parent)
-                stack.append(parent)
-    return False
-
-
 def normalize_zap_alerts(
     raw_alerts: Iterable[dict[str, Any]],
     *,
     catalog: TechnicalCWECatalog | None = None,
     deduplicate_native: bool = True,
     include_clean_active_passes: bool = True,
+    executed_zap_plugins: Iterable[str] | None = None,
 ) -> list[Finding]:
     """Normalize raw OWASP ZAP alerts into deduplicated, CWE-tagged Findings."""
     active_catalog = catalog if catalog is not None else load_catalog()
@@ -131,9 +111,10 @@ def normalize_zap_alerts(
             continue
 
         rule_def = active_catalog.get_zap_rule(alert_ref) if alert_ref else None
-        cwe_id = normalize_cwe_id(raw.get("cweid") or raw.get("cwe"))
-        if cwe_id is None and rule_def is not None:
-            cwe_id = rule_def.cwe_id
+        raw_cwe = normalize_cwe_id(raw.get("cweid") or raw.get("cwe"))
+        if raw_cwe is None and rule_def is not None:
+            raw_cwe = normalize_cwe_id(rule_def.cwe_id)
+        cwe_id = active_catalog.canonicalize_cwe(raw_cwe) if raw_cwe is not None else None
 
         severity = active_catalog.resolve_zap_severity(
             risk_label,
@@ -143,13 +124,26 @@ def normalize_zap_alerts(
         if cwe_id is None:
             if severity == "info":
                 continue
-            cwe_id = "CWE-200"
+            cwe_id = "UNMAPPED"
 
         wstg_id = _extract_wstg_from_tags(raw.get("tags"), valid_wstg)
         if wstg_id is None and rule_def is not None and rule_def.wstg_ids:
             wstg_id = rule_def.wstg_ids[0]
         if wstg_id is None:
-            wstg_id = active_catalog.resolve_wstg_for_cwe(cwe_id)
+            wstg_id = (
+                active_catalog.resolve_wstg_for_cwe(cwe_id)
+                if cwe_id != "UNMAPPED"
+                else "WSTG-INFO-02"
+            )
+
+        if (
+            deduplicate_native
+            and rule_def is not None
+            and rule_def.scan_type == "passive"
+            and cwe_id != "UNMAPPED"
+            and active_catalog.get_native_by_wstg_cwe(wstg_id, cwe_id) is not None
+        ):
+            continue
 
         title = (
             _clean_text(raw.get("name") or raw.get("alert"))
@@ -198,7 +192,7 @@ def normalize_zap_alerts(
     for bucket in grouped.values():
         sev: SeverityLevel = bucket["severity"]
         status: FindingStatus = "info" if sev == "info" else "fail"
-        if status == "fail":
+        if status == "fail" and bucket["cwe_id"] != "UNMAPPED":
             failed_cwes.add(bucket["cwe_id"])
 
         ev_list: list[str] = bucket["evidences"]
@@ -223,10 +217,25 @@ def normalize_zap_alerts(
         )
 
     if include_clean_active_passes:
+        enabled_set = (
+            {str(p).strip() for p in executed_zap_plugins} if executed_zap_plugins else set()
+        )
+        enabled_rule_cwes = (
+            {
+                rule.cwe_id
+                for rule in active_catalog.zap_rules
+                if rule.plugin_id in enabled_set or rule.alert_ref in enabled_set
+            }
+            if enabled_set
+            else None
+        )
         for spec in active_catalog.active_checks:
+            if enabled_rule_cwes is not None and not any(
+                active_catalog.is_descendant_of(rcwe, spec.cwe_id) for rcwe in enabled_rule_cwes
+            ):
+                continue
             violated = any(
-                _cwe_matches_or_descends_from(fcwe, spec.cwe_id, active_catalog)
-                for fcwe in failed_cwes
+                active_catalog.is_descendant_of(fcwe, spec.cwe_id) for fcwe in failed_cwes
             )
             if not violated:
                 findings.append(

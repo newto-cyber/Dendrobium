@@ -157,10 +157,13 @@ def run_full_scan(
         on_progress=on_progress,
     )
 
+    executed_plugins: tuple[str, ...] | None = None
     if raw_zap_alerts is None:
         eff_zap = zap_config if zap_config is not None else ZapConfig.from_settings(cfg.zap)
         client = ZapClient(eff_zap)
         alerts_list = client.scan_target(target_url, on_progress=on_progress)
+        if client.last_enabled_active_scanners:
+            executed_plugins = client.last_enabled_active_scanners
     else:
         alerts_list = list(raw_zap_alerts)
 
@@ -169,12 +172,19 @@ def run_full_scan(
         catalog=active_catalog,
         deduplicate_native=True,
         include_clean_active_passes=True,
+        executed_zap_plugins=executed_plugins,
     )
 
     all_findings = [*baseline_findings, *zap_findings]
     executed_wstg: dict[str, None] = {}
     for wid in active_catalog.get_wstg_ids_for_mode("baseline"):
         executed_wstg.setdefault(wid, None)
+    if executed_plugins:
+        enabled_set = set(executed_plugins)
+        for rule in active_catalog.zap_rules:
+            if rule.plugin_id in enabled_set or rule.alert_ref in enabled_set:
+                for wid in rule.wstg_ids:
+                    executed_wstg.setdefault(wid, None)
     for finding in all_findings:
         executed_wstg.setdefault(finding.wstg_id, None)
 

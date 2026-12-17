@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from dendrobium.compliance import evaluate_compliance
+from dendrobium.compliance.evaluator import load_mappings
 from dendrobium.models import Finding, ScanArtifact, ScanMetadata, load_catalog
 from dendrobium.reporting.exporter import export_artifact
 from dendrobium.scanner.baseline.probe import PassiveTargetSnapshot, TLSHandshakeInfo
@@ -146,6 +147,72 @@ class TestComplianceEvaluator(unittest.TestCase):
             md_text = md_path.read_text(encoding="utf-8")
             self.assertIn("## Compliance Readiness", md_text)
             self.assertIn("PCI-DSS 4.0.1 Gaps", md_text)
+
+    def test_opencre_wstg_mappings_unmapped_cwe_and_grouping_resolution(self) -> None:
+        mappings = load_mappings()
+        self.assertNotIn("CONF-HSTS", mappings.get("check_overrides", {}))
+        self.assertIn("V14.4.5", mappings["wstg_mappings"]["WSTG-CONF-07"]["asvs"])
+
+        # UNMAPPED CWE falls back to OpenCRE WSTG mapping without triggering CWE-200 controls
+        unmapped_hsts = Finding(
+            wstg_id="WSTG-CONF-07",
+            cwe_id="UNMAPPED",
+            title="HSTS Missing (No CWE Tag)",
+            status="fail",
+            severity="medium",
+            source="zap",
+            evidence="HSTS header absent",
+            remediation="Set HSTS header.",
+        )
+        # Grouping CWEs resolve via canonical alias (CWE-264 -> CWE-284) and member aggregation (CWE-388)
+        grouping_264 = Finding(
+            wstg_id="WSTG-CLNT-07",
+            cwe_id="CWE-264",
+            title="Legacy Access Control Grouping",
+            status="fail",
+            severity="medium",
+            source="zap",
+            evidence="CORS misconfiguration",
+            remediation="Restrict access controls.",
+        )
+        grouping_388 = Finding(
+            wstg_id="WSTG-ERR-01",
+            cwe_id="CWE-388",
+            title="Error Handling Grouping",
+            status="fail",
+            severity="low",
+            source="zap",
+            evidence="Unhandled stack trace",
+            remediation="Return generic error responses.",
+        )
+        artifact = ScanArtifact(
+            scan_metadata=ScanMetadata(
+                scan_id="20261217-120000-cre123",
+                target="https://example.com",
+                scan_mode="full",
+                timestamp_utc="2026-12-17T12:00:00Z",
+                checks_executed=["WSTG-CONF-07", "WSTG-CLNT-07", "WSTG-ERR-01"],
+            ),
+            findings=[unmapped_hsts, grouping_264, grouping_388],
+        )
+        report = evaluate_compliance(artifact, framework="all", mappings_data=mappings)
+        by_fw = {fw.framework_key: fw for fw in report.frameworks}
+        asvs_gaps = {g.control_id for g in by_fw["asvs"].failed_gaps}
+        pci_gaps = {g.control_id for g in by_fw["pci-dss"].failed_gaps}
+        iso_gaps = {g.control_id for g in by_fw["iso27001"].failed_gaps}
+
+        self.assertIn("V14.4.5", asvs_gaps)
+        self.assertIn("6.2.4", pci_gaps)
+        self.assertIn("A.8.3", iso_gaps)
+
+        # Verify UNMAPPED alone does NOT trigger CWE-200's ISO A.5.32 / A.8.12 controls
+        unmapped_only = ScanArtifact(
+            scan_metadata=artifact.scan_metadata,
+            findings=[unmapped_hsts],
+        )
+        iso_only = evaluate_compliance(unmapped_only, framework="iso27001", mappings_data=mappings)
+        iso_only_gaps = {g.control_id for g in iso_only.frameworks[0].failed_gaps}
+        self.assertNotIn("A.8.12", iso_only_gaps)
 
 
 if __name__ == "__main__":
