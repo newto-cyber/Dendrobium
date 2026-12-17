@@ -13,10 +13,12 @@ from urllib.parse import urlparse
 
 from dendrobium import __version__
 from dendrobium.compliance.evaluator import evaluate_compliance
+from dendrobium.config.environment import check_dependencies, load_or_detect_environment
 from dendrobium.config.settings import NmapMode, SettingsError, load_settings
 from dendrobium.reporting.console import (
     print_banner,
     print_compliance_report,
+    print_environment_check,
     print_error,
     print_history,
     print_info,
@@ -32,7 +34,7 @@ from dendrobium.scanner.zap.client import ZapConfig, ZapScannerError
 from dendrobium.storage.store import ScanNotFoundError, ScanStore
 
 FrameworkChoice = Literal["all", "asvs", "pci-dss", "iso27001"]
-CommandMode = Literal["baseline", "full", "compliance", "history"]
+CommandMode = Literal["baseline", "full", "compliance", "history", "check_env"]
 
 SUPPORTED_FRAMEWORKS: tuple[FrameworkChoice, ...] = (
     "all",
@@ -164,6 +166,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="List previously saved scans (scan_id, timestamp, target, mode).",
     )
     parser.add_argument(
+        "--check-env",
+        action="store_true",
+        help="Detect/refresh OS profile and check whether Nmap and OWASP ZAP are installed.",
+    )
+    parser.add_argument(
         "--zap-url",
         default=None,
         metavar="URL",
@@ -286,6 +293,7 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
                 ns.full,
                 ns.compliance,
                 ns.latest,
+                ns.check_env,
                 ns.framework is not None,
                 ns.output is not None,
                 ns.target is not None,
@@ -301,6 +309,30 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
                 "--history cannot be combined with scan, compliance, or output flags."
             )
         return CLIConfig(mode="history", verbose=ns.verbose, config_path=config_path)
+
+    if ns.check_env:
+        if any(
+            (
+                ns.baseline,
+                ns.full,
+                ns.compliance,
+                ns.latest,
+                ns.history,
+                ns.framework is not None,
+                ns.output is not None,
+                ns.target is not None,
+                ns.zap_url is not None,
+                ns.zap_api_key is not None,
+                ns.zap_bin is not None,
+                ns.nmap,
+                ns.no_nmap,
+                has_nmap_opts,
+            )
+        ):
+            raise CLIValidationError(
+                "--check-env cannot be combined with scan, compliance, history, or output flags."
+            )
+        return CLIConfig(mode="check_env", verbose=ns.verbose, config_path=config_path)
 
     if ns.baseline and ns.full:
         raise CLIValidationError(
@@ -401,7 +433,8 @@ def validate_args(ns: argparse.Namespace) -> CLIConfig:
         )
 
     raise CLIValidationError(
-        "No action specified. Use -b (baseline), -f (full), -c (compliance), or --history."
+        "No action specified. Use -b (baseline), -f (full), -c (compliance), "
+        "--history, or --check-env."
     )
 
 
@@ -445,6 +478,25 @@ def dispatch(config: CLIConfig, *, store: ScanStore | None = None) -> int:
     except SettingsError as exc:
         print_error(str(exc))
         return 2
+
+    if config.mode == "check_env":
+        report = check_dependencies(
+            refresh=True,
+            nmap_binary_path=settings.nmap.binary_path,
+            zap_binary_path=settings.zap.binary_path,
+        )
+        print_environment_check(report, verbose=config.verbose)
+        return 0
+
+    profile, first_start = load_or_detect_environment()
+    if first_start:
+        env_report = check_dependencies(
+            profile=profile,
+            is_first_start=True,
+            nmap_binary_path=settings.nmap.binary_path,
+            zap_binary_path=settings.zap.binary_path,
+        )
+        print_environment_check(env_report, verbose=config.verbose)
 
     active_store = store if store is not None else ScanStore(settings.storage.scans_dir)
 

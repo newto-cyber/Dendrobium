@@ -14,6 +14,7 @@ from typing import TextIO
 
 from dendrobium import __version__
 from dendrobium.compliance.evaluator import ComplianceReport
+from dendrobium.config.environment import DependencyReport
 from dendrobium.models.scan import Finding, ScanArtifact
 from dendrobium.storage.store import ScanSummary
 
@@ -326,4 +327,42 @@ def print_compliance_report(
                         file=out,
                     )
                     print(f"      Remediation: {f.remediation}", file=out)
+    print("", file=out)
+
+
+def print_environment_check(
+    report: DependencyReport,
+    *,
+    verbose: bool = False,
+    stream: TextIO | None = None,
+) -> None:
+    """Print detected host OS profile and Nmap / OWASP ZAP availability."""
+    out = stream if stream is not None else sys.stdout
+    header = (
+        "First-Start Environment Check" if report.is_first_start else "Environment & Tool Check"
+    )
+    prof = report.profile
+    distro_suffix = ""
+    if prof.os_family == "linux" and prof.linux_distro_id:
+        ver_part = f" {prof.linux_version_id}" if prof.linux_version_id else ""
+        distro_suffix = f", distro={prof.linux_distro_id}{ver_part}"
+
+    print("", file=out)
+    print(header, file=out)
+    print("-" * 72, file=out)
+    print(
+        f"  OS             : {prof.os_name} (pkg: {prof.package_manager}{distro_suffix})",
+        file=out,
+    )
+    if verbose or report.is_first_start:
+        print(f"  Profile Saved  : {report.profile_path}", file=out)
+    for tool in (report.nmap, report.zap):
+        if tool.installed:
+            tag = _colorize("OK     ", _ANSI_GREEN, out)
+            print(f"  [{tag}] {tool.name:<10} : {tool.binary_path}", file=out)
+        else:
+            tag = _colorize("MISSING", _ANSI_YELLOW, out)
+            print(f"  [{tag}] {tool.name:<10} : not found", file=out)
+            print(f"            Install    : {tool.install_command}", file=out)
+    print("-" * 72, file=out)
     print("", file=out)

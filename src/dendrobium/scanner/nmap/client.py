@@ -13,6 +13,7 @@ import sys
 from urllib.parse import urlparse
 from xml.etree import ElementTree
 
+from dendrobium.config.environment import install_command_for, load_or_detect_environment
 from dendrobium.config.settings import NmapSettings, load_settings
 from dendrobium.scanner.zap.client import ProgressCallback
 
@@ -489,14 +490,18 @@ class NmapClient:
 
         binary = self.resolve_binary()
         if binary is None:
+            profile, _ = load_or_detect_environment()
+            install_cmd = install_command_for("nmap", profile)
             if self.config.mode == "always":
                 raise NmapScannerError(
-                    "Nmap executable not found on PATH. Install Nmap "
+                    f"Nmap executable not found on PATH. Install with: {install_cmd} "
                     "(https://nmap.org/download.html), set nmap.binary_path in dendrobium.json, "
                     "or run without --nmap."
                 )
             if on_progress is not None:
-                on_progress("Nmap not found on PATH; using native Python TLS checks")
+                on_progress(
+                    f"Nmap not found on PATH; using native Python TLS checks (install with: {install_cmd})"
+                )
             return None
 
         cmd, host, target_port, is_https = build_nmap_command(

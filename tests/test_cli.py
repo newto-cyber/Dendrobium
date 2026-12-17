@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -20,6 +22,18 @@ from dendrobium.storage.store import ScanStore
 
 
 class TestCLI(unittest.TestCase):
+    def setUp(self) -> None:
+        self._state_tmp = tempfile.TemporaryDirectory()
+        self._prev_state_dir = os.environ.get("DENDROBIUM_STATE_DIR")
+        os.environ["DENDROBIUM_STATE_DIR"] = self._state_tmp.name
+
+    def tearDown(self) -> None:
+        if self._prev_state_dir is None:
+            os.environ.pop("DENDROBIUM_STATE_DIR", None)
+        else:
+            os.environ["DENDROBIUM_STATE_DIR"] = self._prev_state_dir
+        self._state_tmp.cleanup()
+
     def _run_cli(self, argv: list[str], *, store: ScanStore | None = None) -> tuple[int, str, str]:
         out = io.StringIO()
         err = io.StringIO()
@@ -370,6 +384,45 @@ class TestCLI(unittest.TestCase):
         code_hist, _, err_hist = self._run_cli(["--history", "--zap-bin", "zap.bat"])
         self.assertEqual(code_hist, 2)
         self.assertIn("--history cannot be combined", err_hist)
+
+    def test_first_start_persistence_and_check_env_mode(self) -> None:
+        state_file = Path(self._state_tmp.name) / "environment.json"
+        self.assertFalse(state_file.exists())
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("dendrobium.scanner.nmap.client.find_nmap_binary", return_value="C:\\nmap.exe"),
+            patch("dendrobium.scanner.zap.daemon.find_zap_binary", return_value=None),
+        ):
+            store = ScanStore(Path(tmp) / "scans")
+            # First run triggers first-start detection, checks tools, and saves environment.json
+            code1, out1, err1 = self._run_cli(["--history"], store=store)
+            self.assertEqual(code1, 0)
+            self.assertEqual(err1, "")
+            self.assertIn("First-Start Environment Check", out1)
+            self.assertIn("OWASP ZAP", out1)
+            self.assertIn("MISSING", out1)
+            self.assertTrue(state_file.is_file())
+            saved = json.loads(state_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["schema_version"], "1.0")
+
+            # Second run reuses saved environment.json silently without repeating first-start notice
+            code2, out2, err2 = self._run_cli(["--history"], store=store)
+            self.assertEqual(code2, 0)
+            self.assertEqual(err2, "")
+            self.assertNotIn("First-Start Environment Check", out2)
+
+            # --check-env explicitly refreshes and prints environment + tool statuses
+            code3, out3, err3 = self._run_cli(["--check-env", "-v"], store=store)
+            self.assertEqual(code3, 0)
+            self.assertEqual(err3, "")
+            self.assertIn("First-Start Environment Check", out3)
+            self.assertIn("C:\\nmap.exe", out3)
+            self.assertIn("Install    :", out3)
+
+        code_bad, _, err_bad = self._run_cli(["--check-env", "--history"])
+        self.assertEqual(code_bad, 2)
+        self.assertIn("cannot be combined", err_bad)
 
 
 if __name__ == "__main__":
